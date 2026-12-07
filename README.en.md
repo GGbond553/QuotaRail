@@ -2,7 +2,21 @@
 
 [简体中文](README.md) · [Download v0.1.0](https://github.com/GGbond553/QuotaRail/releases/tag/v0.1.0)
 
-QuotaRail is an open-source Windows 11 widget for AI coding quotas. See usage on the taskbar and click to open reset times. Each source supplies its own 5-hour, weekly, and monthly windows.
+QuotaRail is an open-source Windows 11 widget for AI coding quotas. **See used or remaining percentages directly on the taskbar at a glance, with no click needed.** Click the widget to see quota details, reset times, and countdowns. Available quota windows depend on the local source.
+
+## Taskbar styles
+
+These screenshots show QuotaRail on the Windows 11 taskbar with demo quota data.
+
+![Usage at 24% and 48% on the left side of the Windows 11 taskbar, with the Start button visible](docs/screenshots/taskbar-en-overview.png)
+
+| Single ring | Double ring |
+| --- | --- |
+| ![Single ring and 5-hour quota on the Windows 11 taskbar](docs/screenshots/taskbar-en-single-ring.png) | ![Double ring with 5-hour and weekly quotas on the Windows 11 taskbar](docs/screenshots/taskbar-en-double-ring.png) |
+
+| Triple ring | Progress bars |
+| --- | --- |
+| ![Triple ring with 5-hour, weekly, and monthly quotas on the Windows 11 taskbar](docs/screenshots/taskbar-en-triple-ring.png) | ![Progress bars for 5-hour and weekly quotas on the Windows 11 taskbar](docs/screenshots/taskbar-en-progress-bars.png) |
 
 Extract the **entire** portable ZIP into a writable local folder such as `D:\Apps\QuotaRail` and run `QuotaRail.exe`. Open **Sources** to select local quota data. **Appearance** lets you switch between English and Simplified Chinese, select displays, and customize rings or progress bars. Drag the widget onto a free taskbar slot or the desktop. The right-click menu changes the style and locks the position.
 

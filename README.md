@@ -2,7 +2,21 @@
 
 [English](README.en.md) · [下载 v0.1.0](https://github.com/GGbond553/QuotaRail/releases/tag/v0.1.0)
 
-QuotaRail 是一款面向 Windows 11 的开源 AI 编码额度挂件。任务栏可常显额度，点击展开查看 5 小时、周、月等周期的已用量、剩余量和重置时间。实际可用周期由本地数据决定。
+QuotaRail 是一款面向 Windows 11 的开源 AI 编码额度挂件。**所选周期的已用或剩余百分比直接显示在任务栏上，无需点击。** 点击挂件可展开查看额度详情、重置时间和倒计时。可用周期由本地数据决定。
+
+## 任务栏样式
+
+以下截图拍自 Windows 11 的任务栏，使用模拟额度。
+
+![Windows 11 任务栏左侧直接显示 24% 和 48% 的用量，右侧可见开始按钮](docs/screenshots/taskbar-zh-overview.png)
+
+| 单环 | 双环 |
+| --- | --- |
+| ![Windows 11 任务栏上的单环和 5 小时额度](docs/screenshots/taskbar-zh-single-ring.png) | ![Windows 11 任务栏上的双环和 5 小时、周额度](docs/screenshots/taskbar-zh-double-ring.png) |
+
+| 三环 | 进度条 |
+| --- | --- |
+| ![Windows 11 任务栏上的三环和 5 小时、周、月额度](docs/screenshots/taskbar-zh-triple-ring.png) | ![Windows 11 任务栏上的 5 小时和周额度进度条](docs/screenshots/taskbar-zh-progress-bars.png) |
 
 ## 开始使用
 
