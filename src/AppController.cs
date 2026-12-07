@@ -60,6 +60,8 @@ internal sealed class AppController : IDisposable
 
     public void Refresh() => _monitor.Refresh(force: true);
 
+    public void QueryUpstream(Guid accountId) => _monitor.QueryUpstream(accountId);
+
     public void OpenQuickMenu()
     {
         if (_disposed || !Native.GetCursorPos(out var point)) return;
@@ -112,7 +114,7 @@ internal sealed class AppController : IDisposable
     }
 
     public Task<QuotaReading> TestAsync(Account account, CancellationToken cancellation) =>
-        Task.Run(() => QuotaSource.Read(account, cancellation), cancellation);
+        _monitor.TestAsync(account, cancellation);
 
     public void SaveAccount(Account account)
     {

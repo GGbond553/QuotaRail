@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace QuotaRail;
@@ -7,6 +8,9 @@ namespace QuotaRail;
 internal sealed class QuotaMonitor : IDisposable
 {
     private readonly SemaphoreSlim _concurrency = new(4);
+    private readonly UpstreamQuotaSource _upstream;
+    private readonly TimeProvider _clock;
+    private readonly string _cachePath;
     private readonly Dictionary<Guid, CancellationTokenSource> _requests = [];
     private Dictionary<Guid, AccountView> _entries = [];
     private readonly bool _demo;
@@ -16,11 +20,15 @@ internal sealed class QuotaMonitor : IDisposable
     public Preferences Preferences { get; private set; }
     public AccountView[] Views => Preferences.Accounts.Select(account => _entries[account.Id]).ToArray();
 
-    private sealed record CacheEntry(Account Account, QuotaReading Reading);
+    private sealed record CacheEntry(Account Account, QuotaReading Reading, string? KeyHash = null);
 
-    public QuotaMonitor(Preferences preferences, bool demo)
+    public QuotaMonitor(Preferences preferences, bool demo, UpstreamQuotaSource? upstream = null,
+        TimeProvider? clock = null, string? cachePath = null)
     {
         _demo = demo;
+        _upstream = upstream ?? new();
+        _clock = clock ?? TimeProvider.System;
+        _cachePath = cachePath ?? Storage.CachePath;
         Preferences = preferences;
         if (demo)
         {
@@ -29,10 +37,17 @@ internal sealed class QuotaMonitor : IDisposable
         }
         try
         {
-            foreach (var item in Storage.Read<CacheEntry[]>(Storage.CachePath) ?? [])
+            var accounts = preferences.Accounts.ToDictionary(account => account.Id);
+            foreach (var item in Storage.Read<CacheEntry[]>(_cachePath) ?? [])
             {
-                if (item?.Account is not Account account || item.Reading?.Windows is not { Length: > 0 }) continue;
-                _entries[account.Id] = Blank(account) with { Reading = item.Reading };
+                if (item?.Account is not Account cached || item.Reading?.Windows is not { Length: > 0 } ||
+                    !accounts.TryGetValue(cached.Id, out var account) || !cached.SameConnection(WithoutKey(account)) ||
+                    item.KeyHash != KeyHash(account)) continue;
+                var cachedRow = Blank(account, _clock.GetUtcNow());
+                _entries[account.Id] = cachedRow with
+                {
+                    Reading = item.Reading, State = account.Upstream is { Scheduled: false } && account.Enabled ? ConnectionState.Ready : cachedRow.State
+                };
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or CryptographicException) { }
@@ -42,6 +57,7 @@ internal sealed class QuotaMonitor : IDisposable
     public void Apply(Preferences preferences, Guid? forget = null)
     {
         var next = new Dictionary<Guid, AccountView>();
+        var now = _clock.GetUtcNow();
         bool cacheChanged = false;
         foreach (var account in preferences.Accounts)
         {
@@ -49,19 +65,27 @@ internal sealed class QuotaMonitor : IDisposable
             if (existing is not null && existing.Account.SameConnection(account) && forget != account.Id)
             {
                 var state = !account.Enabled ? ConnectionState.Disabled : existing.State == ConnectionState.Disabled ? ConnectionState.Pending : existing.State;
+                bool stop = !account.Enabled || existing.Account.Upstream is { Scheduled: true } && account.Upstream is { Scheduled: false };
+                if (stop) Cancel(account.Id);
+                bool intervalChanged = account.Upstream is null
+                    ? Preferences.RefreshMinutes != preferences.RefreshMinutes && account.Provider != "claude"
+                    : existing.Account.Upstream?.Scheduled != account.Upstream.Scheduled ||
+                        existing.Account.Upstream?.IntervalMinutes != account.Upstream.IntervalMinutes;
+                var due = existing.Due;
+                if (account.Enabled && (existing.State == ConnectionState.Disabled || intervalChanged))
+                {
+                    due = InitialDue(account, now);
+                    if (existing.RetryNotBefore is DateTimeOffset retry && retry > due) due = retry;
+                }
                 next[account.Id] = existing with
                 {
-                    Account = account, State = state, Refreshing = account.Enabled && existing.Refreshing,
-                    Due = account.Enabled && (existing.State == ConnectionState.Disabled ||
-                        (Preferences.RefreshMinutes != preferences.RefreshMinutes && account.Provider != "claude"))
-                        ? DateTimeOffset.MinValue : existing.Due
+                    Account = account, State = state, Refreshing = !stop && existing.Refreshing, Due = due
                 };
-                if (!account.Enabled) Cancel(account.Id);
             }
             else
             {
                 Cancel(account.Id);
-                next[account.Id] = Blank(account);
+                next[account.Id] = Blank(account, now);
                 cacheChanged |= existing?.Reading is not null;
             }
         }
@@ -76,18 +100,32 @@ internal sealed class QuotaMonitor : IDisposable
         Changed?.Invoke();
     }
 
-    public void Refresh(bool force = false)
+    public void Refresh(bool force = false) => Queue(force, null);
+
+    public void QueryUpstream(Guid id) => Queue(false, id);
+
+    public Task<QuotaReading> TestAsync(Account account, CancellationToken token) => _demo
+        ? Task.FromException<QuotaReading>(new SourceException("模拟模式使用示例额度。"))
+        : Task.Run(() => ReadAsync(account, token), token);
+
+    private Task<QuotaReading> ReadAsync(Account account, CancellationToken token) => account.Upstream is null
+        ? Task.FromResult(QuotaSource.Read(account, token)) : _upstream.ReadAsync(account, token);
+
+    private void Queue(bool forceLocal, Guid? manualUpstream)
     {
         if (_disposed || _demo) return;
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
         var pending = new List<(AccountView Row, CancellationTokenSource Request)>();
         foreach (var row in Views)
         {
             var account = row.Account;
-            if (!account.Enabled || row.Refreshing || (!force && row.Due > now)) continue;
+            if (!row.CanRefresh(now, forceLocal, manualUpstream)) continue;
             var request = new CancellationTokenSource();
             _requests[account.Id] = request;
-            _entries[account.Id] = row with { Refreshing = true };
+            _entries[account.Id] = row with
+            {
+                Refreshing = true, LastRequestAt = account.Upstream is null ? row.LastRequestAt : now
+            };
             pending.Add((row, request));
         }
         if (pending.Count == 0) return;
@@ -104,7 +142,7 @@ internal sealed class QuotaMonitor : IDisposable
             reading = await Task.Run(async () =>
             {
                 await _concurrency.WaitAsync(request.Token).ConfigureAwait(false);
-                try { return QuotaSource.Read(account, request.Token); }
+                try { return await ReadAsync(account, request.Token).ConfigureAwait(false); }
                 finally { _concurrency.Release(); }
             });
         }
@@ -121,26 +159,35 @@ internal sealed class QuotaMonitor : IDisposable
         _requests.Remove(account.Id);
 
         var row = _entries[account.Id];
-        var now = DateTimeOffset.UtcNow;
-        var due = account.Provider == "claude" && account.FilePath.Length == 0 ? now.AddSeconds(10) : now.AddMinutes(Preferences.RefreshMinutes);
-        if (reading is not null && account.Provider != "claude")
-        {
-            var firstReset = reading.Windows.Where(window => window.ResetsAt > now).Select(window => window.ResetsAt).Min();
-            if (firstReset is DateTimeOffset reset && reset.AddSeconds(5) < due) due = reset.AddSeconds(5);
-        }
-
+        var now = _clock.GetUtcNow();
+        var due = NextDue(row.Account, reading, failure, Preferences.RefreshMinutes, now);
         var next = row with
         {
             Reading = reading ?? row.Reading,
             State = failure?.State ?? (reading is null ? ConnectionState.Error : ConnectionState.Ready),
             Message = failure?.Message ?? "",
             Due = due,
-            Refreshing = false
+            Refreshing = false,
+            RetryNotBefore = failure?.RetryNotBefore
         };
         _entries[account.Id] = next;
         bool changedReading = reading is not null && (row.Reading is null || row.Reading.ObservedAt != reading.ObservedAt);
         if (changedReading) SaveCache();
         Changed?.Invoke();
+    }
+
+    internal static DateTimeOffset NextDue(Account account, QuotaReading? reading, SourceException? failure,
+        int localIntervalMinutes, DateTimeOffset now)
+    {
+        if (account.Upstream is not null)
+        {
+            var next = failure?.State == ConnectionState.NeedsSetup ? DateTimeOffset.MaxValue : InitialDue(account, now);
+            return failure?.RetryNotBefore is DateTimeOffset retry && retry > next ? retry : next;
+        }
+        if (account.Provider == "claude") return account.FilePath.Length == 0 ? now.AddSeconds(10) : now.AddMinutes(localIntervalMinutes);
+        var due = now.AddMinutes(localIntervalMinutes);
+        var reset = reading?.Windows.Where(window => window.ResetsAt > now).Select(window => window.ResetsAt).Min();
+        return reset is DateTimeOffset time && time.AddSeconds(5) < due ? time.AddSeconds(5) : due;
     }
 
     private void Cancel(Guid id)
@@ -154,14 +201,31 @@ internal sealed class QuotaMonitor : IDisposable
         try
         {
             var cache = _entries.Values.Where(view => view.Reading is not null)
-                .Select(view => new CacheEntry(view.Account, view.Reading!)).ToArray();
-            Storage.Write(Storage.CachePath, cache);
+                .Select(view => new CacheEntry(WithoutKey(view.Account), view.Reading!, KeyHash(view.Account))).ToArray();
+            Storage.Write(_cachePath, cache);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException) { }
     }
 
-    private static AccountView Blank(Account account) => new(
-        account, null, account.Enabled ? ConnectionState.Pending : ConnectionState.Disabled, "", DateTimeOffset.MinValue, false);
+    private static Account WithoutKey(Account account) => account.Upstream is null
+        ? account : account with { Upstream = account.Upstream with { ApiKey = "" } };
+
+    private static string? KeyHash(Account account)
+    {
+        if (account.Upstream?.ApiKey is not { Length: > 0 } key) return null;
+        var bytes = Encoding.UTF8.GetBytes(key);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static DateTimeOffset InitialDue(Account account, DateTimeOffset now)
+    {
+        if (account.Upstream is null) return DateTimeOffset.MinValue;
+        return account.Upstream.Scheduled ? now.AddMinutes(account.Upstream.IntervalMinutes) : DateTimeOffset.MaxValue;
+    }
+
+    private static AccountView Blank(Account account, DateTimeOffset now) => new(
+        account, null, account.Enabled ? ConnectionState.Pending : ConnectionState.Disabled, "", InitialDue(account, now), false);
 
     private void AddDemo()
     {
@@ -191,5 +255,6 @@ internal sealed class QuotaMonitor : IDisposable
         _disposed = true;
         foreach (var request in _requests.Values) request.Cancel();
         _requests.Clear();
+        _upstream.Dispose();
     }
 }

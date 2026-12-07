@@ -42,8 +42,12 @@ internal static class UsageParser
         Add(windows, group.At("primary"), "主要窗口");
         Add(windows, group.At("secondary"), "次要窗口");
 
-        void Add(List<QuotaWindow> target, JsonElement item, string fallback) => AddPercent(target,
-            prefix + Period(item.At("windowDurationMins").Number(), fallback), item.At("usedPercent").Number(), item.At("resetsAt").Time());
+        void Add(List<QuotaWindow> target, JsonElement item, string fallback)
+        {
+            double? duration = item.At("windowDurationMins").Number();
+            AddPercent(target, prefix + Period(duration, fallback), item.At("usedPercent").Number(), item.At("resetsAt").Time(),
+                duration switch { 300 => QuotaPeriod.FiveHours, 10080 => QuotaPeriod.Weekly, 43200 => QuotaPeriod.Monthly, _ => QuotaPeriod.Other });
+        }
     }
 
     public static QuotaWindow[] Claude(JsonElement root)
@@ -95,13 +99,14 @@ internal static class UsageParser
             };
             if (duration is double amount && amount > 0)
             {
-                string? caption = unit switch { 3 => $"{amount:0} 小时", 6 => $"{amount:0} 周", _ => null };
+                string? caption = unit switch { 3 => $"{amount:0} 小时", 5 => $"{amount:0} 月", 6 => $"{amount:0} 周", _ => null };
                 if (caption is not null) label += $" · {caption}";
             }
             var percent = item.At("percentage").Number() ?? Ratio(item.At("currentValue").Number(), item.At("usage").Number());
             var period = kind == "TIME_LIMIT" ? QuotaPeriod.Other : (unit, duration) switch
             {
                 (3, 5) => QuotaPeriod.FiveHours,
+                (5, 1) => QuotaPeriod.Monthly,
                 (6, 1) => QuotaPeriod.Weekly,
                 _ => QuotaPeriod.Other
             };
@@ -150,7 +155,11 @@ internal static class UsageParser
         var data = root.At("data");
         var total = data.At("limit").Number();
         var remaining = Ratio(data.At("limit_remaining").Number(), total);
-        if (remaining is double percent) return [new("密钥消费上限", Math.Clamp(100 - percent, 0, 100), data.At("resets_at").Time())];
+        if (remaining is double percent)
+        {
+            var period = QuotaWindow.ReadPeriod(data.At("limit_reset").String() ?? "");
+            return [new("密钥消费上限", Math.Clamp(100 - percent, 0, 100), data.At("resets_at").Time(), Period: period)];
+        }
         if (data.At("usage").Number() is double amount) return [new("累计消费", null, null, amount, "USD")];
         return [];
     }

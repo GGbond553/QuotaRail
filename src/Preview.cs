@@ -76,6 +76,13 @@ internal static class Preview
 
             VerifyLocalStorageAndQuotas();
             results.Add("PASS Local quota files, Codex events, DPAPI round trip, and rejection of network paths");
+            VerifyUpstreamSchedule(now, new(now, go), Check);
+            VerifyUpstreamRequests().GetAwaiter().GetResult();
+            results.Add("PASS Mock upstream requests use the expected quota endpoints and credentials, preserve windows, and respect HTTP errors");
+            VerifyMonitorRequests();
+            results.Add("PASS Quota monitor queries only on demand or when due, keeps cached readings after switch-off, and encrypts them beside the app");
+            VerifyCodexProtocol().GetAwaiter().GetResult();
+            results.Add("PASS Codex App Server handshake, quota response and cancellation using simulated stdio");
             VerifyUpdater().GetAwaiter().GetResult();
             results.Add("PASS GitHub release lookup, trusted redirects, digest validation and manual download");
 
@@ -154,7 +161,7 @@ internal static class Preview
             Check(shape.FillContains(new Point(165, 3)) && !shape.FillContains(new Point(1, 1)) &&
                 shape.FillContains(new Point(15, 14)), "Continuous corners have a broad smooth transition");
             L.Apply(UiLanguage.English);
-            Check(L.T("保存设置") == "Save settings" && go[0].CompactCountdown(now).Contains('h') &&
+            Check(L.T("保存设置") == "Save settings" && L.T("查询上游") == "Query upstream" && go[0].CompactCountdown(now).Contains('h') &&
                 L.QuotaLabel("模型用量 · 1 周") == "Model usage · 1w", "English uses translated controls, quota labels and countdowns");
             L.Apply(UiLanguage.Chinese);
 
@@ -183,10 +190,11 @@ internal static class Preview
         const string secret = "This marker must never be written as clear text";
         try
         {
-            Storage.Write(encrypted, new Account { Alias = secret, FilePath = snapshot });
+            Storage.Write(encrypted, new Account { Provider = "go", Upstream = new() { ApiKey = secret, ScheduleEnabled = true, IntervalMinutes = 17 }, FilePath = snapshot });
             byte[] contents = File.ReadAllBytes(encrypted);
             if (Encoding.UTF8.GetString(contents).Contains(secret, StringComparison.Ordinal) ||
-                Storage.Read<Account>(encrypted)?.Alias != secret) throw new InvalidOperationException("DPAPI round trip failed.");
+                Storage.Read<Account>(encrypted)?.Upstream is not { ApiKey: secret, Scheduled: true, IntervalMinutes: 17 })
+                throw new InvalidOperationException("DPAPI round trip failed.");
             contents[^1] ^= 1;
             File.WriteAllBytes(encrypted, contents);
             try { Storage.Read<Account>(encrypted); throw new InvalidOperationException("DPAPI accepted corrupt input."); }
@@ -211,6 +219,208 @@ internal static class Preview
             File.Delete(snapshot);
             File.Delete(encrypted);
         }
+    }
+
+    private static void VerifyUpstreamSchedule(DateTimeOffset now, QuotaReading reading, Action<bool, string> check)
+    {
+        var migrated = JsonSerializer.Deserialize<Account>("""{"Provider":"go"}""")!;
+        var local = new AccountView(migrated, null, ConnectionState.Pending, "", now, false);
+        var settings = new UpstreamConnection { ApiKey = "fixture-key" };
+        var manual = migrated with { Upstream = settings };
+        var row = local with { Account = manual, Due = QuotaMonitor.InitialDue(manual, now) };
+        check(migrated.Upstream is null && local.CanRefresh(now, false, null) && local.CanRefresh(now, true, null) &&
+            !row.CanRefresh(now.AddDays(7), false, null) && !row.CanRefresh(now, true, null) &&
+            !row.CanRefresh(now, false, Guid.NewGuid()) && row.CanRefresh(now, false, manual.Id),
+            "Legacy sources stay local. Startup, ticks and local refresh leave a manual-only upstream idle");
+
+        var scheduled = manual with { Upstream = settings with { ScheduleEnabled = true, IntervalMinutes = 17 } };
+        var due = QuotaMonitor.InitialDue(scheduled, now);
+        row = row with { Account = scheduled, Due = due };
+        var resetSoon = reading with { Windows = [reading.Windows[0] with { ResetsAt = now.AddSeconds(15) }] };
+        check(manual.SameConnection(scheduled) && due == now.AddMinutes(17) &&
+            !row.CanRefresh(due.AddTicks(-1), false, null) && row.CanRefresh(due, false, null) &&
+            !row.CanRefresh(due, true, null) && !((row with { Refreshing = true }).CanRefresh(due, false, null)) &&
+            QuotaMonitor.NextDue(scheduled, resetSoon, null, 1, now) == due &&
+            QuotaMonitor.NextDue(manual, reading, null, 1, now) == DateTimeOffset.MaxValue,
+            "The user-defined interval controls scheduled reads, including after a quota resets");
+
+        var retryAt = now.AddMinutes(30);
+        var limited = new SourceException("Fixture rate limit", retryNotBefore: retryAt);
+        var retry = row with { Due = QuotaMonitor.NextDue(scheduled, null, limited, 1, now), RetryNotBefore = retryAt };
+        var paused = row with { Account = scheduled with { Enabled = false } };
+        check(retry.Due == retryAt && !retry.CanRefresh(due, false, scheduled.Id) && retry.CanRefresh(retryAt, false, null) &&
+            !paused.CanRefresh(due, false, scheduled.Id) && !paused.CanRefresh(due, false, null) &&
+            QuotaMonitor.NextDue(scheduled, null, new("Authentication required", ConnectionState.NeedsSetup), 1, now) == DateTimeOffset.MaxValue &&
+            !(new UpstreamConnection { ScheduleEnabled = true, IntervalMinutes = -1 }).Validate().Scheduled,
+            "Paused sources and authentication errors suspend polling, and a rate limit delays the next request");
+    }
+
+    private static async Task VerifyUpstreamRequests()
+    {
+        const string key = "fixture-key";
+        var cases = new (string Provider, string Endpoint, string Body, int Windows)[]
+        {
+            ("go", "https://opencode.ai/inference/go/v1/usage", """
+                {"usage":{"rolling":{"percent":25,"resetsAt":1800003600},"weekly":{"percent":40},"monthly":{"percent":75}}}
+                """, 3),
+            ("zhipu", "https://open.bigmodel.cn/api/monitor/usage/quota/limit", """{"data":{"limits":[{"percentage":25}]}}""", 1),
+            ("zai", "https://api.z.ai/api/monitor/usage/quota/limit", """{"data":{"limits":[{"percentage":25}]}}""", 1),
+            ("minimax", "https://www.minimax.cn/v1/token_plan/remains", """{"model_remains":[{"current_interval_remaining_percent":75}]}""", 1),
+            ("minimax", "https://www.minimax.io/v1/token_plan/remains", """{"model_remains":[{"current_weekly_remaining_percent":75}]}""", 1),
+            ("mimo", "https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan", """{"quota":{"total_credits":40,"used_credits":10}}""", 1),
+            ("router", "https://openrouter.ai/api/v1/key", """{"data":{"limit":40,"limit_remaining":30,"limit_reset":"monthly"}}""", 1),
+            ("custom", "https://example.invalid/quota", """{"windows":[{"period":"5h","usedPercent":25}]}""", 1)
+        };
+        foreach (var sample in cases)
+        {
+            using var client = new UpstreamQuotaSource(new FixtureHttp(request =>
+            {
+                var expectedAuth = sample.Provider is "zhipu" or "zai" ? key : "Bearer " + key;
+                if (request.Method != HttpMethod.Get || request.RequestUri?.AbsoluteUri != sample.Endpoint ||
+                    request.Headers.GetValues("Authorization").Single() != expectedAuth || request.Content is not null)
+                    throw new InvalidOperationException($"Unexpected {sample.Provider} quota request.");
+                return new(HttpStatusCode.OK) { Content = new StringContent(sample.Body) };
+            }));
+            var settings = new UpstreamConnection { ApiKey = key, Url = sample.Endpoint, International = sample.Endpoint.Contains("minimax.io") };
+            var result = await client.ReadAsync(new() { Provider = sample.Provider, Upstream = settings }, default);
+            if (result.Windows.Length != sample.Windows || result.Windows[0].Remaining != 75 ||
+                sample.Provider == "router" && result.Windows[0].Cycle != QuotaPeriod.Monthly)
+                throw new InvalidOperationException($"Invalid {sample.Provider} quota reading.");
+        }
+
+        int requests = 0;
+        var connection = new UpstreamConnection { Url = "https://example.invalid/quota" };
+        var upstream = new Account { Provider = "custom", Upstream = connection };
+        var after = TimeSpan.FromMinutes(10);
+        using var rejected = new UpstreamQuotaSource(new FixtureHttp(request =>
+        {
+            if (request.Headers.Authorization is not null) throw new InvalidOperationException("Unexpected authorization header.");
+            var response = new HttpResponseMessage(++requests switch
+            {
+                1 => HttpStatusCode.Redirect, 2 => HttpStatusCode.Unauthorized, _ => HttpStatusCode.TooManyRequests
+            });
+            response.Headers.Location = new Uri("https://another.invalid/quota");
+            response.Headers.RetryAfter = new(after);
+            return response;
+        }));
+        try
+        {
+            await rejected.ReadAsync(upstream with { Upstream = connection with { Url = "http://example.invalid/quota" } }, default);
+            throw new InvalidOperationException("Plaintext HTTP accepted.");
+        }
+        catch (SourceException error) when (error.State == ConnectionState.NeedsSetup && requests == 0) { }
+        try { await rejected.ReadAsync(upstream, default); throw new InvalidOperationException("Redirect accepted."); }
+        catch (SourceException error) when (error.State == ConnectionState.Error && requests == 1) { }
+        try { await rejected.ReadAsync(upstream, default); throw new InvalidOperationException("Unauthorized accepted."); }
+        catch (SourceException error) when (error.State == ConnectionState.NeedsSetup && requests == 2) { }
+        var start = DateTimeOffset.UtcNow;
+        try { await rejected.ReadAsync(upstream, default); throw new InvalidOperationException("Rate limited accepted."); }
+        catch (SourceException error) when (error.RetryNotBefore >= start + after && requests == 3) { }
+    }
+
+    private static void VerifyMonitorRequests()
+    {
+        string cache = Path.Combine(Storage.DirectoryPath, $"qr-self-test-{Guid.NewGuid():N}.qrail");
+        const string key = "fixture-cache-credential";
+        var settings = new UpstreamConnection { ApiKey = key };
+        var account = new Account { Provider = "router", Upstream = settings };
+        var preferences = new Preferences { Accounts = [account] };
+        var clock = new FixtureClock();
+        int requests = 0;
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using (var monitor = new QuotaMonitor(preferences, false, new UpstreamQuotaSource(new FixtureHttp(_ =>
+            {
+                int count = Interlocked.Increment(ref requests);
+                return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { data = new { usage = count } })) };
+            })), clock, cache))
+            {
+                monitor.Refresh();
+                monitor.Refresh(force: true);
+                RequireIdle(0);
+                monitor.QueryUpstream(account.Id);
+                monitor.QueryUpstream(account.Id);
+                WaitForReading(1);
+
+                var scheduled = account with { Upstream = settings with { ScheduleEnabled = true, IntervalMinutes = 13 } };
+                monitor.Apply(preferences with { Accounts = [scheduled] });
+                clock.Now = clock.Now.AddMinutes(12);
+                monitor.Refresh();
+                RequireIdle(1);
+                clock.Now = clock.Now.AddMinutes(1);
+                monitor.Refresh();
+                WaitForReading(2);
+                if (monitor.Views[0].Due != clock.Now.AddMinutes(13)) throw new InvalidOperationException("Wrong next query time.");
+
+                var stopped = scheduled with { Upstream = settings with { IntervalMinutes = 13 } };
+                preferences = preferences with { Accounts = [stopped] };
+                monitor.Apply(preferences);
+                clock.Now = clock.Now.AddHours(4);
+                monitor.Refresh();
+                RequireIdle(2);
+
+                void RequireIdle(int expected)
+                {
+                    if (monitor.Views[0].Refreshing || Volatile.Read(ref requests) != expected)
+                        throw new InvalidOperationException("Unexpected upstream request.");
+                }
+
+                void WaitForReading(int expected)
+                {
+                    var started = System.Diagnostics.Stopwatch.StartNew();
+                    while (monitor.Views[0].Refreshing && started.ElapsedMilliseconds < 3000)
+                    {
+                        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                        Thread.Sleep(5);
+                    }
+                    RequireIdle(expected);
+                    if (monitor.Views[0].Reading?.Windows is not [{ Amount: var amount }] || amount != expected)
+                        throw new InvalidOperationException("Mock quota was not displayed by the monitor.");
+                }
+            }
+            using var reloaded = new QuotaMonitor(preferences, false, clock: clock, cachePath: cache);
+            if (reloaded.Views[0].Reading?.Windows is not [{ Amount: 2 }] ||
+                reloaded.Views[0].Account.Upstream is not { Scheduled: false, IntervalMinutes: 13 } ||
+                Storage.Read<JsonElement>(cache).GetRawText().Contains(key, StringComparison.Ordinal))
+                throw new InvalidOperationException("An unchanged account did not keep its reading safely.");
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+            File.Delete(cache);
+        }
+    }
+
+    private sealed class FixtureClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task VerifyCodexProtocol()
+    {
+        using var output = new StringReader("""
+            {"id":1,"result":{"userAgent":"codex"}}
+            {"method":"account/rateLimits/updated","params":{}}
+            {"id":2,"result":{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":25,"resetsAt":1800003600}}}}
+            """);
+        using var input = new StringWriter();
+        using var response = await CodexQuotaClient.ReadProtocolAsync(output, input, default);
+        var windows = UsageParser.Parse("codex", response.RootElement, DateTimeOffset.UtcNow, "");
+        var calls = input.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        if (windows is not [{ Cycle: QuotaPeriod.FiveHours, Remaining: 75 }] || calls.Length != 3 ||
+            !calls[0].Contains("\"initialize\"", StringComparison.Ordinal) ||
+            !calls[1].Contains("\"initialized\"", StringComparison.Ordinal) ||
+            !calls[2].Contains("\"account/rateLimits/read\"", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected Codex quota protocol.");
+        try
+        {
+            await CodexQuotaClient.ReadProtocolAsync(output, input, new CancellationToken(true));
+            throw new InvalidOperationException("Codex protocol ignored cancellation.");
+        }
+        catch (OperationCanceledException) { }
     }
 
     private static async Task VerifyUpdater()

@@ -4,9 +4,11 @@ using System.Text.Json;
 
 namespace QuotaRail;
 
-internal sealed class SourceException(string message, ConnectionState state = ConnectionState.Error) : Exception(message)
+internal sealed class SourceException(string message, ConnectionState state = ConnectionState.Error,
+    DateTimeOffset? retryNotBefore = null) : Exception(message)
 {
     public ConnectionState State { get; } = state;
+    public DateTimeOffset? RetryNotBefore { get; } = retryNotBefore;
 }
 
 internal static class QuotaSource

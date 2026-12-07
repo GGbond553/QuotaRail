@@ -75,7 +75,7 @@ internal sealed class QuickMenu : AnimatedPopup
         body.Children.Add(Row("\uE80F", "打开额度概览", () => Open(DashboardPage.Overview), out _));
         body.Children.Add(Row("\uE713", "显示设置", () => Open(DashboardPage.Display), out _));
         body.Children.Add(Row("\uE896", "软件更新", () => Open(DashboardPage.Updates), out _));
-        var refresh = Row("\uE72C", "立即刷新", () => { _app.Refresh(); Dismiss(); }, out _, "F5");
+        var refresh = Row("\uE72C", "刷新本地额度", () => { _app.Refresh(); Dismiss(); }, out _, "F5");
         refresh.IsEnabled = !app.Demo;
         body.Children.Add(refresh);
         body.Children.Add(Row("\uE890", "", () => { _app.ToggleRail(); Update(); }, out _visibility));

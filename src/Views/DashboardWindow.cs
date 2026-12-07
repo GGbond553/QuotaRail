@@ -24,6 +24,7 @@ internal sealed class DashboardWindow : Window
     private readonly TextBlock _demoStatus = Ui.Label("模拟数据", 11, Ui.Muted);
     private readonly List<(Button Button, string Label)> _chrome = [];
     private readonly List<Action<DateTimeOffset>> _clockText = [];
+    private readonly List<(Button Button, DateTimeOffset At)> _queryCooldowns = [];
     private DashboardPage _page;
     private string _viewKey = "";
     private Button? _usedButton;
@@ -117,6 +118,12 @@ internal sealed class DashboardWindow : Window
         _dockStatus.Text = _app.Placement;
         if (!IsVisible) return;
         foreach (var update in _clockText) update(now);
+        _queryCooldowns.RemoveAll(cooldown =>
+        {
+            if (cooldown.At > now) return false;
+            cooldown.Button.IsEnabled = true;
+            return true;
+        });
     }
 
     public void CloseForExit()
@@ -232,8 +239,8 @@ internal sealed class DashboardWindow : Window
                 BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(2) });
             if (!_app.Demo)
             {
-                var refresh = Ui.Button("刷新额度", _app.Refresh);
-                refresh.ToolTip = L.T("立即刷新 · F5");
+                var refresh = Ui.Button("刷新本地额度", _app.Refresh);
+                refresh.ToolTip = L.T("刷新本地额度 · F5");
                 refresh.Margin = new Thickness(8, 0, 0, 0);
                 actions.Children.Add(refresh);
             }
@@ -275,6 +282,7 @@ internal sealed class DashboardWindow : Window
     private void RenderPage()
     {
         _clockText.Clear();
+        _queryCooldowns.Clear();
         var body = _page switch
         {
             DashboardPage.Connections => BuildConnections(),
@@ -292,7 +300,9 @@ internal sealed class DashboardWindow : Window
     {
         var now = DateTimeOffset.UtcNow;
         return $"{_app.Preferences.ShowUsed}|{_app.Preferences.FirstRailAccount}|" + string.Join('|', _app.Views.Select(view =>
-            $"{view.Account.Id}|{view.Account.DisplayName}|{view.Account.Pinned}|{view.Status(now, _app.Preferences.RefreshMinutes)}|{view.Message}|{view.Reading?.ObservedAt:O}"));
+            $"{view.Account.Id}|{view.Account.DisplayName}|{view.Account.Pinned}|{view.Status(now, _app.Preferences.RefreshMinutes)}|{view.Message}|{view.Reading?.ObservedAt:O}|" +
+            $"{view.Refreshing}|{view.LastRequestAt:O}|{(view.Account.Upstream is null ? null : (DateTimeOffset?)view.Due):O}|" +
+            $"{view.Account.Upstream?.Scheduled}|{view.Account.Upstream?.IntervalMinutes}"));
     }
 
     private StackPanel BuildOverview()
@@ -424,10 +434,42 @@ internal sealed class DashboardWindow : Window
             line.Children.Add(mark);
             var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             labels.Children.Add(Ui.Label(account.DisplayName, 14, Ui.Text, true));
-            labels.Children.Add(Ui.Label($"{L.T(account.Definition.Connection)}  ·  {L.T(view.Status(now, _app.Preferences.RefreshMinutes))}" +
+            var online = account.Upstream;
+            string source = online is not null
+                ? L.T("上游接口") + " · " + UpstreamQuotaSource.Destination(account.Provider, online) : L.T(account.Definition.Connection);
+            labels.Children.Add(Ui.Wrapped($"{source}  ·  {L.T(view.Status(now, _app.Preferences.RefreshMinutes))}" +
                 (account.Pinned && account.Enabled ? $"  ·  {L.T("常驻")}" : ""), 11, Ui.Muted));
+            if (online is not null)
+            {
+                string schedule = online.Scheduled
+                    ? L.T($"每 {online.IntervalMinutes} 分钟", $"Every {online.IntervalMinutes} min") : L.T("仅手动查询");
+                var last = view.LastRequestAt ?? view.Reading?.ObservedAt;
+                if (last is DateTimeOffset previous)
+                    schedule += L.T($" · 上次 {previous.ToLocalTime():M/d HH:mm}", $" · Last {previous.ToLocalTime():M/d HH:mm}");
+                if (account.Enabled && online.Scheduled && !view.Refreshing && view.Due < DateTimeOffset.MaxValue)
+                    schedule += L.T($" · 下次 {view.Due.ToLocalTime():M/d HH:mm}", $" · Next {view.Due.ToLocalTime():M/d HH:mm}");
+                labels.Children.Add(Ui.Wrapped(schedule, 11));
+                if (view.Message.Length > 0) labels.Children.Add(Ui.Wrapped(L.T(view.Message), 11, Ui.Warm));
+            }
             Ui.Add(line, labels, 1);
-            if (!_app.Demo) Ui.Add(line, Ui.Button("编辑", () => Edit(account)), 2);
+            if (!_app.Demo)
+            {
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
+                if (account.Upstream is not null)
+                {
+                    var query = Ui.Button(view.Refreshing ? "正在查询…" : "查询上游", () => _app.QueryUpstream(account.Id));
+                    query.IsEnabled = account.Enabled && !view.Refreshing;
+                    if (query.IsEnabled && view.RetryNotBefore is DateTimeOffset retry && retry > now)
+                    {
+                        query.IsEnabled = false;
+                        _queryCooldowns.Add((query, retry));
+                    }
+                    query.Margin = new Thickness(0, 0, 7, 0);
+                    actions.Children.Add(query);
+                }
+                actions.Children.Add(Ui.Button("编辑", () => Edit(account)));
+                Ui.Add(line, actions, 2);
+            }
             var card = Ui.Card(line, 13);
             card.Margin = new Thickness(0, 0, 7, 9);
             list.Children.Add(card);

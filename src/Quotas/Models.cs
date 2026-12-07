@@ -11,13 +11,38 @@ internal sealed record Account
     public bool Pinned { get; init; } = true;
     public string FilePath { get; init; } = "";
     public string Fields { get; init; } = "";
+    public UpstreamConnection? Upstream { get; init; }
 
     public ProviderDefinition Definition => ProviderCatalog.Find(Provider);
     public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? L.T(Definition.Name) : Alias;
     public string RailName => string.IsNullOrWhiteSpace(Alias) ? L.T(Definition.ShortName) : Alias;
 
     public bool SameConnection(Account other) =>
-        Provider == other.Provider && FilePath == other.FilePath && Fields == other.Fields;
+        Provider == other.Provider && FilePath == other.FilePath && Fields == other.Fields &&
+        Upstream?.WithoutSchedule() == other.Upstream?.WithoutSchedule();
+}
+
+internal sealed record UpstreamConnection
+{
+    public const int MaximumIntervalMinutes = 1440;
+    public const int DefaultIntervalMinutes = 5;
+    public string ApiKey { get; init; } = "";
+    public string Url { get; init; } = "";
+    public string CodexPath { get; init; } = "";
+    public bool International { get; init; }
+    public bool ScheduleEnabled { get; init; }
+    public int IntervalMinutes { get; init; } = DefaultIntervalMinutes;
+
+    private bool ValidInterval => IntervalMinutes is >= 1 and <= MaximumIntervalMinutes;
+    public bool Scheduled => ScheduleEnabled && ValidInterval;
+    public UpstreamConnection WithoutSchedule() => this with { ScheduleEnabled = false, IntervalMinutes = DefaultIntervalMinutes };
+    public UpstreamConnection Validate() => this with
+    {
+        ApiKey = ApiKey?.Trim() ?? "", Url = Url?.Trim() ?? "", CodexPath = CodexPath?.Trim() ?? "",
+        ScheduleEnabled = Scheduled, IntervalMinutes = ValidInterval ? IntervalMinutes : DefaultIntervalMinutes
+    };
+
+    public override string ToString() => nameof(UpstreamConnection);
 }
 
 internal enum QuotaPeriod { Unspecified, Other, FiveHours, Weekly, Monthly }
@@ -54,7 +79,8 @@ internal sealed record Preferences
         SelectedDisplays = SelectedDisplays?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
         Accounts = (Accounts ?? []).Where(account => account is not null && account.Id != Guid.Empty &&
             ProviderCatalog.IsKnown(account.Provider) && account.Alias is not null && account.FilePath is not null &&
-            account.Fields is not null).DistinctBy(account => account.Id).ToArray()
+            account.Fields is not null).DistinctBy(account => account.Id)
+            .Select(account => account with { Upstream = account.Upstream?.Validate() }).ToArray()
     };
 
     public bool ShowsOn(Display display) =>
@@ -136,13 +162,26 @@ internal enum ConnectionState { Pending, Ready, NeedsSetup, Error, Disabled }
 internal sealed record AccountView(Account Account, QuotaReading? Reading, ConnectionState State,
     string Message, DateTimeOffset Due, bool Refreshing)
 {
+    public DateTimeOffset? LastRequestAt { get; init; }
+    public DateTimeOffset? RetryNotBefore { get; init; }
+
+    public bool CanRefresh(DateTimeOffset now, bool forceLocal, Guid? manualUpstream)
+    {
+        if (!Account.Enabled || Refreshing || RetryNotBefore > now) return false;
+        if (manualUpstream is Guid id) return Account.Upstream is not null && Account.Id == id;
+        if (Account.Upstream is null) return forceLocal || Due <= now;
+        return !forceLocal && Account.Upstream.Scheduled && Due <= now;
+    }
+
     public bool IsStale(DateTimeOffset now, int intervalMinutes) => Reading is not null &&
-        (State != ConnectionState.Ready || now - Reading.ObservedAt > TimeSpan.FromMinutes(
-            Account.Provider == "claude" ? 30 : Math.Max(10, intervalMinutes * 2)));
+        (State != ConnectionState.Ready || (Account.Upstream is not { Scheduled: false } &&
+            now - Reading.ObservedAt > TimeSpan.FromMinutes(Account.Upstream is { } upstream
+                ? Math.Max(10, upstream.IntervalMinutes * 2) : Account.Provider == "claude" ? 30 : Math.Max(10, intervalMinutes * 2))));
 
     public string Status(DateTimeOffset now, int intervalMinutes)
     {
         if (State == ConnectionState.Disabled) return "已暂停";
+        if (Account.Upstream is not null && Refreshing) return "正在查询…";
         if (IsStale(now, intervalMinutes)) return "缓存";
         if (Refreshing && Reading is null) return "读取中";
         return State switch
@@ -150,6 +189,7 @@ internal sealed record AccountView(Account Account, QuotaReading? Reading, Conne
             ConnectionState.Ready => "已连接",
             ConnectionState.Error => "读取失败",
             ConnectionState.NeedsSetup => "待连接",
+            _ when Account.Upstream is { Scheduled: false } => "等待手动查询",
             _ => "等待刷新"
         };
     }

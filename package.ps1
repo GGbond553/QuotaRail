@@ -42,9 +42,9 @@ try {
             Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $notices "$prefix-$($file.Name)")
         }
         if ($library.name -like 'Microsoft.WindowsDesktop*' -and !($runtimeNotice.Name -match '^third')) {
-            $wpfNotice = "https://raw.githubusercontent.com/dotnet/wpf/v$versionText/THIRD-PARTY-NOTICES.TXT"
+            $wpfNotice = "https://api.github.com/repos/dotnet/wpf/contents/THIRD-PARTY-NOTICES.TXT?ref=v$versionText"
             $wpfNoticePath = Join-Path $notices "$prefix-THIRD-PARTY-NOTICES.TXT"
-            Invoke-WebRequest -Uri $wpfNotice -UseBasicParsing -OutFile $wpfNoticePath
+            Invoke-WebRequest -Uri $wpfNotice -Headers @{ Accept = 'application/vnd.github.raw+json' } -UseBasicParsing -OutFile $wpfNoticePath
         }
     }
     if (@(Get-ChildItem -LiteralPath $notices -File).Count -lt 2) { throw 'The runtime license notices are missing.' }
@@ -52,6 +52,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'examples') -Destination $app -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'docs') -Destination $app -Recurse
 
     $report = Join-Path $stage 'self-test.txt'
     $preview = Start-Process -FilePath $exe -ArgumentList '--self-test', ('"' + $report + '"') -Wait -PassThru -WindowStyle Hidden
