@@ -1,0 +1,12 @@
+QuotaRail
+Copyright 2026 GGbond553
+https://github.com/GGbond553/QuotaRail
+
+This product includes software developed for the QuotaRail project.
+
+Interface ideas were informed by dsh-opencode-go and QuotaBar.
+https://github.com/Duskriver/dsh-opencode-go
+https://quota.bar/
+
+The portable distribution includes Microsoft .NET runtime components.
+Their licenses and third-party notices are provided in the notices directory.

@@ -1,0 +1,29 @@
+# Build and distribution output
+**/bin/
+**/obj/
+/.vs/
+/dist/
+/artifacts/
+*.user
+*.suo
+
+# Local reference checkouts and test output
+/references/
+/preview/
+/test-results/
+*.log
+qr-self-test-*
+qr-update-test-*
+
+# Local configuration, caches, and updates
+*.qrail
+*.qrail.*
+*.partial
+/updates/
+settings.json
+cache.json
+claude-usage.json
+**/.env
+**/.env.*
+*.pfx
+*.key

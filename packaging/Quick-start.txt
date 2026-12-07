@@ -1,0 +1,12 @@
+QuotaRail · Portable Windows build
+
+将 ZIP 全部解压到可写的本地目录，再运行 QuotaRail.exe。
+在「显示设置」切换语言与挂件样式，或右键任务栏挂件。
+在「服务连接」选择本地额度快照。
+应用配置和更新下载与 EXE 同目录。升级前退出程序并备份 *.qrail。
+
+Extract the entire ZIP to a writable local folder and run QuotaRail.exe.
+Choose language and widget style in Appearance. Use Sources to add a local snapshot.
+Back up the *.qrail files and quit the app before upgrading.
+
+See README.md and README.en.md for privacy, updates, and known limitations.

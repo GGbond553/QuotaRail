@@ -1,0 +1,23 @@
+{
+  "observedAt": "2026-12-07T08:00:00Z",
+  "windows": [
+    {
+      "label": "5h",
+      "period": "5h",
+      "usedPercent": 24,
+      "resetsAt": "2026-12-07T12:00:00Z"
+    },
+    {
+      "label": "Weekly",
+      "period": "weekly",
+      "usedPercent": 48,
+      "resetsAt": "2026-12-10T00:00:00Z"
+    },
+    {
+      "label": "Monthly",
+      "period": "monthly",
+      "usedPercent": 64,
+      "resetsAt": "2027-01-01T00:00:00Z"
+    }
+  ]
+}
