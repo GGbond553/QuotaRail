@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = Join-Path $PSScriptRoot 'src\QuotaRail.csproj'
 $version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Package version must be a stable three-part version.' }
+if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Package version must be a stable three- or four-part version.' }
 $tag = "v$version"
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot "dist\$tag" }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)

@@ -58,10 +58,12 @@ internal sealed class DashboardSidebar : Grid
         _brand.Child = brand;
         Children.Add(_brand);
 
-        _nav = new Grid { Margin = new Thickness(10, 0, 10, 0) };
+        // A transparent background makes the whole rail hit-testable, so sliding between rows (including
+        // the two-pixel gap between them) never leaves the navigation and never starts a hide.
+        _nav = new Grid { Margin = new Thickness(10, 0, 10, 0), Background = Brushes.Transparent };
         _hover = new Border
         {
-            Height = ItemHeight, Margin = new Thickness(24, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top,
+            Height = ItemHeight, Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(9), Background = Ui.Raised, Opacity = 0, IsHitTestVisible = false,
             RenderTransform = _hoverShift
         };
@@ -106,7 +108,7 @@ internal sealed class DashboardSidebar : Grid
 
         _version = Ui.Label("", 10.5, Ui.Muted);
         _version.Margin = new Thickness(22, 0, 0, 18);
-        _version.Text = "v" + (typeof(DashboardSidebar).Assembly.GetName().Version?.ToString(3) ?? "0.1.2");
+        _version.Text = "v" + ReleaseUpdater.LocalVersion;
         Grid.SetRow(_version, 3);
         Children.Add(_version);
     }
@@ -115,7 +117,17 @@ internal sealed class DashboardSidebar : Grid
 
     internal void HoverForTest(Point point) => TrackHover(point);
 
+    internal void HoverForRender(int index)
+    {
+        _hoverIndex = index;
+        _hoverShift.Y = 2 + index * ItemStride;
+        Motion.Stop(_hover);
+        _hover.Opacity = 1;
+    }
+
     internal (int Index, double Top) HoverState => (_hoverIndex, _hoverShift.Y);
+
+    internal double HoverInset => _hover.Margin.Left;
 
     internal double SelectionY => _segmentShift.Y;
 
@@ -159,8 +171,9 @@ internal sealed class DashboardSidebar : Grid
 
     private void TrackHover(Point point)
     {
-        // The left strip belongs to the rail and the travelling light; only the row body is a hover target.
-        if (point.X < 24 || point.Y < 2 || point.Y >= 2 + _items.Count * ItemStride)
+        // The hover layer spans the full rail width and is drawn underneath the rail and the travelling
+        // light, so the whole row is a hover target instead of a narrowed strip.
+        if (point.Y < 2 || point.Y >= 2 + _items.Count * ItemStride)
         {
             HideHover();
             return;
@@ -174,16 +187,13 @@ internal sealed class DashboardSidebar : Grid
     {
         if (_hoverIndex == index) return;
         _hoverIndex = index;
-        double top = 2 + index * ItemStride;
-        if (!Motion.Enabled || _hover.Opacity < 0.01)
-        {
-            _hoverShift.Y = top;
-            Motion.FadeIn(_hover, Motion.Quick);
-        }
-        else
-        {
-            Motion.AnimateY(_hoverShift, top, Motion.Quick, 0, Motion.EaseOut);
-        }
+        // The hover follows the pointer exactly: it jumps to the row under the cursor instead of
+        // travelling after it. FadeIn is unconditional because a hide may still be running when the
+        // pointer re-enters; leaving it in place made the hover finish its fade at the new row and
+        // vanish under a stationary pointer.
+        _hoverShift.BeginAnimation(TranslateTransform.YProperty, null);
+        _hoverShift.Y = 2 + index * ItemStride;
+        Motion.FadeIn(_hover, Motion.Quick);
     }
 
     private void HideHover()

@@ -207,8 +207,18 @@ internal static class Preview
             sidebar.Select(DashboardPage.Display, animate: false);
             Check(hovered.Index == 2 && Math.Abs(hovered.Top - 90) < 0.1 && Math.Abs(sidebar.SelectionY - 101) < 0.1,
                 "Sidebar hover is one shared layer and the selection light follows the same row grid");
-            sidebar.HoverForTest(new Point(10, 23));
-            Check(sidebar.HoverState.Index == -1, "Sidebar hover clears over the rail and outside the rows");
+            Check(sidebar.HoverInset == 0, "Sidebar hover spans the full rail width and is layered under the rail");
+            sidebar.HoverForTest(new Point(4, 23));
+            Check(sidebar.HoverState.Index == 0 && Math.Abs(sidebar.HoverState.Top - 2) < 0.1,
+                "Sidebar hover follows the pointer to the rail edge without travelling first");
+            sidebar.HoverForTest(new Point(120, 500));
+            Check(sidebar.HoverState.Index == -1, "Sidebar hover clears outside the rows");
+            sidebar.HoverForTest(new Point(120, 67));
+            sidebar.HoverForTest(new Point(120, 500));
+            sidebar.HoverForTest(new Point(120, 111));
+            var reentered = sidebar.HoverState;
+            Check(reentered.Index == 2 && Math.Abs(reentered.Top - 90) < 0.1,
+                "Sidebar hover re-entered during a pending hide lands on the new row");
             L.Apply(UiLanguage.English);
             Check(L.T("保存设置") == "Save settings" && L.T("查询上游") == "Query upstream" && go[0].CompactCountdown(now).Contains('h') &&
                 L.QuotaLabel("模型用量 · 1 周") == "Model usage · 1w", "English uses translated controls, quota labels and countdowns");
@@ -504,6 +514,16 @@ internal static class Preview
         if (release?.Asset is not ReleaseAsset asset || ReleaseUpdater.AllowedAssetUri(new("https://example.com/release")) ||
             ReleaseUpdater.Parse(Encoding.UTF8.GetBytes(metadata), new Version(99, 0, 1), arch).Asset is not null)
             throw new InvalidOperationException("Release validation failed.");
+        string hotfixTag = "v99.0.0.1";
+        string hotfixFile = $"QuotaRail-{hotfixTag}-win-{arch}.zip";
+        string hotfix = $$"""
+            {"tag_name":"{{hotfixTag}}","assets":[{"name":"{{hotfixFile}}","browser_download_url":"https://github.com/{{repo}}/releases/download/{{hotfixTag}}/{{hotfixFile}}","digest":"sha256:{{hash}}","size":{{body.Length}}}]}
+            """;
+        var hotfixRelease = ReleaseUpdater.Parse(Encoding.UTF8.GetBytes(hotfix), new Version(99, 0, 0), arch);
+        if (hotfixRelease.Asset is not { Version: var hotfixVersion } || hotfixVersion != new Version(99, 0, 0, 1) ||
+            ReleaseUpdater.Format(new Version(0, 1, 2)) != "0.1.2" || ReleaseUpdater.Format(new Version(0, 1, 2, 1)) != "0.1.2.1" ||
+            ReleaseUpdater.Parse(Encoding.UTF8.GetBytes(hotfix), new Version(99, 0, 0, 1), arch).Asset is not null)
+            throw new InvalidOperationException("Hotfix release validation failed.");
         string dir = Path.Combine(Storage.DirectoryPath, "qr-update-test-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -676,6 +696,13 @@ internal static class Preview
             sourceEditorHost.Children.Add(sourceEditor.Root);
             SaveImage(sourceEditorHost, 720, 940, Path.Combine(directory, "source-editor.png"));
             sourceEditor.Dispose();
+            var sidebar = new DashboardSidebar(_ => { });
+            sidebar.HoverForRender(1);
+            var sidebarHost = new Border
+            {
+                Width = 202, Height = 420, Background = Ui.Color("#191714"), Child = sidebar
+            };
+            SaveImage(sidebarHost, 202, 420, Path.Combine(directory, "sidebar-hover.png"));
             dashboard.Navigate(DashboardPage.Display);
             SaveImage(dashboard.Surface, 940, 700, Path.Combine(directory, "display.png"));
             var now = DateTimeOffset.UtcNow;

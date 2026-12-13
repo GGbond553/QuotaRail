@@ -14,7 +14,8 @@ internal sealed record ReleaseInfo(Version Version, ReleaseAsset? Asset);
 internal sealed class ReleaseUpdater(HttpMessageHandler? handler = null) : IDisposable
 {
     public const string Repository = "GGbond553/QuotaRail";
-    public static string LocalVersion => CurrentVersion.ToString(3);
+    public static string LocalVersion => Format(CurrentVersion);
+    internal static string Format(Version version) => version.Revision > 0 ? version.ToString(4) : version.ToString(3);
     public static string UpdateDirectory => Storage.LocalPath(Path.Combine(Storage.DirectoryPath, "updates"));
     private static Version CurrentVersion => Assembly.GetExecutingAssembly().GetName().Version!;
     private const long MaxPackageBytes = 180 * 1024 * 1024;
@@ -44,8 +45,9 @@ internal sealed class ReleaseUpdater(HttpMessageHandler? handler = null) : IDisp
         string tag = release.At("tag_name").String() ?? "";
         if (release.At("draft").ValueKind == JsonValueKind.True || release.At("prerelease").ValueKind == JsonValueKind.True ||
             !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || version.Build < 0 ||
-            version.Revision >= 0 || tag != $"v{version.ToString(3)}") throw new InvalidDataException("Unrecognized release tag.");
-        if (version <= new Version(current.Major, current.Minor, Math.Max(0, current.Build))) return new(version, null);
+            tag != "v" + (version.Revision > 0 ? version.ToString(4) : version.ToString(3)))
+            throw new InvalidDataException("Unrecognized release tag.");
+        if (Normalize(version) <= Normalize(current)) return new(version, null);
         string expected = $"QuotaRail-{tag}-win-{arch}.zip";
         string prefix = $"https://github.com/{Repository}/releases/download/{tag}/";
         foreach (var asset in release.At("assets").Items())
@@ -147,6 +149,11 @@ internal sealed class ReleaseUpdater(HttpMessageHandler? handler = null) : IDisp
         return request;
     }
 
-    public static bool IsNewer(Version version) => version > new Version(CurrentVersion.Major, CurrentVersion.Minor, CurrentVersion.Build);
+    public static bool IsNewer(Version version) => Normalize(version) > Normalize(CurrentVersion);
+
+    // Release tags carry three or four components (0.1.2, 0.1.2.1). Comparing the raw Version values
+    // would make 0.1.2 look newer than 0.1.2.0, so both sides are padded before the comparison.
+    private static Version Normalize(Version version) =>
+        new(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
     public void Dispose() => _http.Dispose();
 }

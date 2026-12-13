@@ -2,6 +2,14 @@
 
 All notable changes to the application are recorded here. Versions follow [semantic versioning](https://semver.org/).
 
+## v0.1.2.1 — 2026-12-13
+
+### Fixed
+
+- Sidebar hover spans the full rail width again and is drawn underneath the rail and the travelling selection light, instead of being narrowed to avoid them.
+- Sidebar hover now follows the pointer immediately. Moving from one row to another no longer slides the old hover away or leaves it fading out at the new row; a hide that is still running is cancelled when the pointer re-enters.
+- Update checks understand four-part hotfix tags such as `v0.1.2.1` and no longer offer a three-part release as an upgrade over the matching hotfix.
+
 ## v0.1.2 — 2026-12-13
 
 ### Added

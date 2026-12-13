@@ -71,7 +71,8 @@ internal sealed class UpdateView : StackPanel
             _asset = release.Asset;
             if (_asset is null) { Report("更新包缺少 SHA-256 或与此版本不兼容。", warning: true); return; }
             _download.Visibility = Visibility.Visible;
-            Report($"发现 v{release.Version.ToString(3)}。", $"Version v{release.Version.ToString(3)} is available.");
+            string available = ReleaseUpdater.Format(release.Version);
+            Report($"发现 v{available}。", $"Version v{available} is available.");
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
