@@ -40,6 +40,18 @@ internal sealed class RingGlyph(bool editor = false) : FrameworkElement
         return bounds;
     }
 
+    /// <summary>Bounds of the drawn strokes, without the spare room ArtBounds keeps for them.</summary>
+    public static Rect VisibleBounds(RingLayout layout)
+    {
+        Rect bounds = Rect.Empty;
+        foreach (var band in layout.Bands.Take(layout.Count))
+        {
+            double radius = band.Radius + 1.2;
+            bounds.Union(new Rect(band.X - radius, band.Y - radius, 2 * radius, 2 * radius));
+        }
+        return bounds;
+    }
+
     private Rect Source => editor ? new Rect(0, 0, RingLayout.ArtWidth, RingLayout.ArtHeight) : ArtBounds(_layout);
 
     public Point ToArt(Point point)

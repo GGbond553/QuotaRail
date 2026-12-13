@@ -12,6 +12,9 @@ internal sealed class RailWindow : Window
     public const int WidthDip = 148;
     public const int CompactWidthDip = 110;
     public const int HeightDip = 43;
+    public const double RingGapDip = 10;
+    // 10 physical pixels on the current 72-pixel taskbar (48 DIP); 20/3 DIP at 150% scaling.
+    public const double RingGapTripleDip = 20.0 / 3.0;
     private static readonly FontFamily Serif = new("Georgia, SimSun, Microsoft YaHei UI");
     private static readonly Brush DarkInk = Ui.Color("#F0E8DA");
     private static readonly Brush DarkMuted = Ui.Color("#BEB5A8");
@@ -192,7 +195,28 @@ internal sealed class RailWindow : Window
         ? (int)(PreferredWidth(preferences) * .76)
         : MinimumWidth(preferences.Rings);
 
-    public void Present(RailGroup? group, Preferences preferences, DateTimeOffset now, bool light, bool compact)
+    /// <summary>Height of a docked rail in physical pixels; the values and caption decide it.</summary>
+    public static int TaskbarHeight(Display display, Preferences preferences) =>
+        Math.Min(display.Band.Height - 2, (int)Math.Round(display.Scale * HeightDip));
+
+    /// <summary>
+    /// Ring size in device-independent pixels. The stroke keeps a proportional gap above and below
+    /// the taskbar, so the whole widget scales with display DPI; three rings get a little more room.
+    /// </summary>
+    public static double RingHeight(Display display, Preferences preferences)
+    {
+        if (preferences.WidgetStyle != WidgetStyle.Rings) return HeightDip;
+        var art = RingGlyph.ArtBounds(preferences.Rings);
+        var visible = RingGlyph.VisibleBounds(preferences.Rings);
+        if (art.Height <= 0 || visible.Height <= 0) return HeightDip;
+        double band = display.Band.Height / display.Scale;
+        double gap = preferences.Rings.Count == 3 ? RingGapTripleDip : RingGapDip;
+        double target = Math.Max(8, band - 2 * gap);
+        return Math.Max(8, target * art.Height / visible.Height);
+    }
+
+    public void Present(RailGroup? group, Preferences preferences, DateTimeOffset now, bool light, bool compact,
+        double? ringHeightDip = null)
     {
         _locked = preferences.LockPosition;
         var layout = preferences.Rings;
@@ -213,7 +237,8 @@ internal sealed class RailWindow : Window
         var progress = metrics.Select(metric => Fraction(metric?.Window)).ToArray();
         var urgent = metrics.Select(metric => metric?.Window?.LimitState(now) is not null).ToArray();
         var bars = preferences.Bars;
-        string key = $"{name}|{mode}|{info}|{legend}|{compact}|{light}|{highContrast}|{_locked}|{preferences.WidgetStyle}|" +
+        double ringHeight = Math.Max(12, ringHeightDip ?? HeightDip);
+        string key = $"{name}|{mode}|{info}|{legend}|{compact}|{light}|{highContrast}|{_locked}|{preferences.WidgetStyle}|{ringHeight:0.##}|" +
             string.Join("|", layout.Bands.Take(layout.Count)) + "|" + string.Join("|", progress.Zip(urgent));
         if (preferences.WidgetStyle == WidgetStyle.Bars)
             key += $"|{bars.ShowLabel}|{bars.ShowValue}|{bars.Rounded}|" + string.Join("|", bars.Bands) + "|" +
@@ -247,15 +272,13 @@ internal sealed class RailWindow : Window
         Brush muted = highContrast ? SystemColors.WindowTextBrush : light ? LightMuted : DarkMuted;
         var readings = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         var art = RingGlyph.ArtBounds(layout);
-        double scale = Math.Min((compact ? 20 : 23) / art.Height, 1);
         var rings = new RingGlyph
         {
-            Width = Math.Max(18, art.Width * scale), Height = Math.Max(18, art.Height * scale),
+            Width = Math.Max(18, ringHeight * art.Width / Math.Max(1, art.Height)), Height = Math.Max(18, ringHeight),
             Margin = new Thickness(0, 0, compact ? 5 : 9, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         rings.Present(layout, progress, urgent, light);
-        readings.Children.Add(rings);
         for (int index = 0; index < metrics.Length; index++)
         {
             if (index > 0)
@@ -270,13 +293,30 @@ internal sealed class RailWindow : Window
             readings.Children.Add(amount);
         }
 
-        var content = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        content.Children.Add(readings);
         var caption = Ui.Label(legend, compact ? 10.5 : 11.5, muted, true);
         caption.HorizontalAlignment = HorizontalAlignment.Center;
-        caption.MaxWidth = (compact ? MinimumWidth(layout) : PreferredWidth(layout)) - 8;
         caption.Margin = new Thickness(0, 2, 0, 0);
-        content.Children.Add(caption);
+        // A long status caption must not squeeze the ring. Give the caption the width left over
+        // beside the ring and let only the caption scale down when it does not fit.
+        var captionBox = new Viewbox
+        {
+            Child = caption, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            MaxWidth = Math.Max(24, (compact ? MinimumWidth(layout) : PreferredWidth(layout)) - rings.Width -
+                rings.Margin.Right - 2),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        // The ring fills the rail on its own; the values and caption sit beside it and stay centred,
+        // so the caption can no longer push the ring upwards.
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(readings);
+        text.Children.Add(captionBox);
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        content.Children.Add(rings);
+        content.Children.Add(text);
         _trigger.Content = new Viewbox { Child = content, StretchDirection = StretchDirection.DownOnly };
         ToolTipService.SetInitialShowDelay(_trigger, 900);
 

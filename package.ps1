@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = Join-Path $PSScriptRoot 'src\QuotaRail.csproj'
 $version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Package version must be a stable three-part version.' }
@@ -48,7 +49,7 @@ try {
         }
     }
     if (@(Get-ChildItem -LiteralPath $notices -File).Count -lt 2) { throw 'The runtime license notices are missing.' }
-    foreach ($file in @('LICENSE','NOTICE','README.md','README.en.md','packaging\Quick-start.txt')) {
+    foreach ($file in @('LICENSE','NOTICE','README.md','README.en.md','CHANGELOG.md','packaging\Quick-start.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'examples') -Destination $app -Recurse

@@ -8,8 +8,8 @@ namespace QuotaRail;
 internal sealed class BarEditor : StackPanel
 {
     private readonly BarGlyph _preview = new(editor: true) { Height = 132, Focusable = true, Cursor = Cursors.SizeAll };
-    private readonly ComboBox _band = DashboardWindow.Combo([], 0);
-    private readonly ComboBox _period = DashboardWindow.Combo(["自动", "5 小时", "周额度", "月额度"], 0);
+    private readonly ComboBox _band = Form.Combo([], 0);
+    private readonly ComboBox _period = Form.Combo(["自动", "5 小时", "周额度", "月额度"], 0);
     private readonly ComboBox _count;
     private readonly CheckBox _labels, _numbers, _rounded;
     private readonly TextBox _fill = new() { MaxLength = 7, ToolTip = "#RRGGBB" };
@@ -30,7 +30,7 @@ internal sealed class BarEditor : StackPanel
         _showUsed = showUsed;
         var header = Ui.Columns(Ui.Star, GridLength.Auto);
         header.Children.Add(Ui.Label("进度条样式", 15, Ui.Text, true));
-        _count = DashboardWindow.Combo(["一条", "两条", "三条"], layout.Count - 1);
+        _count = Form.Combo(["一条", "两条", "三条"], layout.Count - 1);
         _count.Width = 110;
         Ui.Name(_count, L.T("进度条数量", "Number of bars"));
         Ui.Add(header, _count, 1);
@@ -44,9 +44,9 @@ internal sealed class BarEditor : StackPanel
         var hint = Ui.Wrapped("拖动预览中的进度条，或用滑杆微调。", 11);
         hint.Margin = new Thickness(0, 7, 0, 5);
         preview.Children.Add(hint);
-        _labels = DashboardWindow.Check("显示标签", layout.ShowLabel);
-        _numbers = DashboardWindow.Check("显示百分比", layout.ShowValue);
-        _rounded = DashboardWindow.Check("圆润端点", layout.Rounded);
+        _labels = Form.Check("显示标签", layout.ShowLabel);
+        _numbers = Form.Check("显示百分比", layout.ShowValue);
+        _rounded = Form.Check("圆润端点", layout.Rounded);
         var options = new WrapPanel();
         foreach (var check in new[] { _labels, _numbers, _rounded })
         {

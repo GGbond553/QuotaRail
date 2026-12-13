@@ -269,6 +269,21 @@ internal static class L
         ["无法连接 GitHub，请检查网络或代理后重试。"] = "Could not reach GitHub. Check your network or proxy and retry.",
         ["更新包完整性检查失败。"] = "The update package failed its integrity check.",
         ["更新已校验。退出 QuotaRail 后将 ZIP 解压覆盖程序文件。"] = "Update verified. Quit QuotaRail and extract the ZIP over the application files.",
-        ["模拟模式不访问 GitHub。"] = "Demo mode does not contact GitHub."
+        ["模拟模式不访问 GitHub。"] = "Demo mode does not contact GitHub.",
+        ["AI 编码额度"] = "AI coding quotas",
+        ["QuotaRail 版本"] = "QuotaRail version",
+        ["所有已连接来源的额度与重置时间"] = "Quotas and reset times for every connected source",
+        ["在页面内直接添加、编辑与测试额度来源"] = "Add, edit and test sources directly on this page",
+        ["挂件样式、屏幕位置与后台行为"] = "Widget style, placement and background behaviour",
+        ["检查并校验 GitHub 正式发行版"] = "Check and verify stable GitHub releases",
+        ["在服务连接页内直接填写，无需打开新窗口。"] = "Fill this in on the Sources page; no second window opens.",
+        ["保存后立即更新额度读取设置。"] = "Saving updates the quota reading settings immediately.",
+        ["关闭编辑"] = "Close editor",
+        ["添加一个本地快照、CLI 登录或上游接口，额度就会出现在任务栏和概览中。"] =
+            "Add a local snapshot, CLI sign-in or upstream API and its quota appears on the taskbar and overview.",
+        ["移除后需要重新添加。"] = "Removing it means adding it again later.",
+        ["移除"] = "Remove",
+        ["确认移除"] = "Remove",
+        ["取消"] = "Cancel"
     };
 }

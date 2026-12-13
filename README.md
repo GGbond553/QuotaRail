@@ -1,8 +1,23 @@
 # QuotaRail
 
-[English](README.en.md) · [下载 GitHub 发行版](https://github.com/GGbond553/QuotaRail/releases/latest)
+[English](README.en.md) · [下载最新发行版](https://github.com/GGbond553/QuotaRail/releases/latest)
 
-QuotaRail 是一款面向 Windows 11 的开源 AI 编码额度挂件。**所选周期的已用或剩余百分比直接显示在任务栏上，无需点击。** 点击挂件可展开查看额度详情、重置时间和倒计时。可用周期由所选额度来源决定。
+[![Release](https://img.shields.io/github/v/release/GGbond553/QuotaRail?label=release)](https://github.com/GGbond553/QuotaRail/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?logo=windows11&logoColor=white)](https://github.com/GGbond553/QuotaRail)
+[![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-4C8C4A)](LICENSE)
+
+**AI 编码额度，一眼可见。** QuotaRail 是一款面向 Windows 11 的开源任务栏挂件：Codex、Claude Code、OpenCode Go、智谱 GLM、MiniMax、MiMo、OpenRouter 等来源的已用或剩余百分比直接显示在任务栏上，无需打开任何网页。点击挂件即可查看重置时间和倒计时。
+
+![QuotaRail 面板：左侧导航，右侧额度概览](docs/screenshots/dashboard-zh.png)
+
+## 为什么用它
+
+- **一眼看到剩余额度**：不用在多个用量后台之间来回切换，任务栏直接显示选择周期的百分比。
+- **每个屏幕各管各的**：多显示器分别选择显示和位置；游戏、全屏视频或演示文稿占满某块屏幕时，该屏挂件自动让出，其他屏继续显示。
+- **来源在同一页面管理**：左侧边栏切换概览、服务连接、显示设置和更新；新增或编辑服务在右侧页面内展开，不再弹出独立窗口。
+- **本地优先、默认私密**：额度默认从本地日志或快照读取，只有你主动查询上游或检查更新时才联网；配置和密钥用 Windows DPAPI 加密，无遥测。
+- **原生 Windows 11 手感**：云母、连续圆角、平滑页面切换和行内展开动画，并遵循系统的“动画效果”与高对比度设置。
 
 ## 任务栏样式
 
@@ -18,14 +33,26 @@ QuotaRail 是一款面向 Windows 11 的开源 AI 编码额度挂件。**所选�
 | --- | --- |
 | ![Windows 11 任务栏上的三环和 5 小时、周、月额度](docs/screenshots/taskbar-zh-triple-ring.png) | ![Windows 11 任务栏上的 5 小时和周额度进度条](docs/screenshots/taskbar-zh-progress-bars.png) |
 
+## 面板与来源管理
+
+v0.1.2 将面板改为左侧导航 + 右侧内容。选中项是一条会滑动的细光条，页面切换时旧页先淡出、新页再滑入，不会出现两页重叠的瞬切。数据刷新使用短交叉淡化，并保留滚动位置。
+
+![服务连接页：来源列表和页内编辑入口](docs/screenshots/sources-zh.png)
+
+「添加服务」在页面顶部展开；每个来源卡片下的「编辑」会在卡片下方展开同一套表单，可测试、保存、取消或移除。一次只展开一个编辑器，编辑期间定时查询返回也不会重建页面、冲掉草稿。移除使用行内确认，不弹 MessageBox。文件选择仍使用 Windows 自带的文件选择器。
+
+<img src="docs/screenshots/source-editor-zh.png" width="360" alt="服务连接的行内编辑器">
+
+圆环支持单环、双环和三环。进度条支持一至三条，默认是标签和百分比在上、细条在下。每条可绑定不同周期，单独调整位置、长度、粗细和前景／轨道颜色，还可切换圆润端点、标签和百分比。两种样式分别保存布局，显示位置按屏幕保存。详情卡片和快速菜单使用连续曲线圆角和系统云母。
+
+圆环按任务栏高度和 DPI 等比留白，三环会略大一些；全屏视频、游戏或演示文稿覆盖某块屏幕时，该屏挂件自动隐藏，退出全屏后恢复。判断依据是真正覆盖屏幕的最上层窗口，全屏应用前面摆着普通窗口时挂件保持显示。
+
 ## 开始使用
 
 1. 下载便携 ZIP，将**全部文件**解压到可写的本地目录，例如 `D:\Apps\QuotaRail`，运行 `QuotaRail.exe`。无需安装 .NET。
 2. 在「服务连接」选择本地数据或上游额度接口。上游支持手动查询，也可以按服务指定定时间隔。
 3. 在「显示设置」选择中文或 English、圆环或进度条，并勾选要显示的屏幕。右键挂件或托盘图标可快速切换样式。
 4. 拖动挂件可在任务栏空位和桌面之间移动，放好后可锁定。概览和托盘的「刷新本地额度」会重新读取本地数据。
-
-圆环支持单环、双环和三环。进度条支持一至三条，默认是标签和百分比在上、细条在下。每条可绑定不同周期，单独调整位置、长度、粗细和前景／轨道颜色，还可切换圆润端点、标签和百分比。两种样式分别保存布局，显示位置按屏幕保存。详情卡片和快速菜单使用连续曲线圆角和系统云母。
 
 ## 额度来源与定时刷新
 
@@ -68,16 +95,23 @@ v0.1.1 起，在「服务连接」编辑对应服务，将「额度来源」选�
 
 - 测试覆盖 Windows 11 x64 25H2、不同 DPI 的双屏，以及模拟额度。其他缩放比例、远程桌面、第三方任务栏、自动隐藏与热插拔组合可能存在错位或暂时不显示。
 - Windows 任务栏没有为挂件预留空间。任务栏变化后应用重新找空位，空间不足时挂件可能隐藏。可以把挂件拖到桌面，或在显示设置中更改位置。
+- 全屏检测依据窗口位置、叠放次序和 DWM 可见边框。把画面画在子窗口里的播放器、驱动行为特殊的独占全屏、远程桌面会话，以及会隐藏自身窗口的第三方外壳可能检测不到；这种情况下可用托盘菜单手动隐藏挂件。
 - 本地日志和快照可能滞后，部分套餐只提供部分周期。上游接口可能随服务或套餐变化。连接失败时保留最近读数，认证失败会暂停该服务的定时查询，检查配置后可手动重试。
 - 系统云母和动画受 Windows 版本、透明效果、高对比度和动画设置影响。活跃任务栏布局变化时，Windows 可能重建悬浮窗口。
 - 便携包没有 Authenticode 签名，Windows SmartScreen 可能提示。发布页提供 SHA-256 校验值。便携发行包提供 x64 版本。
 
 报告问题时，请提供 Windows 版本、显示器排列、缩放比例和复现步骤。提交前请移除快照中的账户或工作区信息。
 
-## 构建
+## 构建与验证
 
 需要 Windows 和 .NET 10 SDK。执行 `.\build.ps1 -BuildOnly` 编译，或执行 `.\package.ps1` 生成带校验值的便携 ZIP。解压后可用 `--demo` 试用模拟数据，`--self-test report.txt` 跑本地自检，`--verify-windows report.txt` 检查任务栏交互。构建工具恢复 .NET 运行时组件时可能联网，运行中的 QuotaRail 使用上文的联网规则。
 
+## 参与贡献
+
+欢迎通过 [Issues](https://github.com/GGbond553/QuotaRail/issues) 报告问题或提出建议。提交前请先搜索已有 Issue，附上 Windows 版本、显示器排列、缩放比例和复现步骤。
+
+如果 QuotaRail 帮你少开了几个用量后台，**给个 Star** 能让更多被额度面板困扰的人找到它。
+
 ## 许可证与引用
 
-项目使用 [Apache License 2.0](LICENSE)。二次开发请在 README 或关于页注明「Based on QuotaRail by GGbond553」，并链接原项目。分发时请随附许可证和适用的 [NOTICE](NOTICE)，标明修改。界面设计参考了 [dsh-opencode-go](https://github.com/Duskriver/dsh-opencode-go) 与 [QuotaBar](https://quota.bar/)。便携包附带 .NET 运行时的第三方许可文件。
+项目使用 [Apache License 2.0](LICENSE)。二次开发请在 README 或关于页注明「Based on QuotaRail by GGbond553」，并链接原项目。分发时请随附许可证和适用的 [NOTICE](NOTICE)，标明修改。界面设计参考了 [dsh-opencode-go](https://github.com/Duskriver/dsh-opencode-go)、[QuotaBar](https://quota.bar/) 和 [QuotaBar 的 macOS 设置窗口设计](https://github.com/QuotaBar/QuotaBar/blob/main/ARCHITECTURE.md)。便携包附带 .NET 运行时的第三方许可文件。

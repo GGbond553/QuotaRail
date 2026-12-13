@@ -2,51 +2,72 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace QuotaRail;
 
-internal sealed class ConnectionWindow : Window
+/// <summary>
+/// Inline source editor. Replaces the old modal ConnectionWindow: the card lives inside the Sources
+/// page, expands under its account and keeps every validation, test and removal action in place.
+/// </summary>
+internal sealed class SourceEditor : IDisposable
 {
     private readonly AppController _app;
     private readonly Account? _original;
+    private readonly Action _saved;
+    private readonly Action _cancelled;
+    private readonly Action _removed;
     private readonly ComboBox _provider, _mode, _region;
     private readonly TextBox _name, _path, _fields, _url, _codexPath, _interval;
     private readonly PasswordBox _key;
     private readonly CheckBox _enabled, _pinned, _schedule;
     private readonly TextBlock _hint, _target, _status;
     private readonly StackPanel _local, _online, _regionRow, _urlRow, _keyRow, _codexRow, _mapping;
+    private readonly StackPanel _removeConfirm;
     private readonly Button _test;
     private readonly Button _claude;
     private readonly CancellationTokenSource _close = new();
+    private bool _disposed;
 
-    public ConnectionWindow(AppController app, Account? account)
+    public SourceEditor(AppController app, Account? account, Action saved, Action cancelled, Action removed)
     {
         _app = app;
         _original = account;
-        Title = L.T(account is null ? "添加服务" : "编辑连接");
-        Owner = Application.Current.Windows.OfType<DashboardWindow>().FirstOrDefault(window => window.IsActive);
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
-        Width = 570;
-        Height = Math.Min(690, SystemParameters.WorkArea.Height - 36);
-        MinHeight = 450;
-        Background = Ui.Canvas;
-        FontFamily = Ui.Family;
-        Closed += (_, _) => { _close.Cancel(); _close.Dispose(); };
+        _saved = saved;
+        _cancelled = cancelled;
+        _removed = removed;
 
-        var body = new StackPanel { Margin = new Thickness(22) };
-        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        body.Children.Add(Ui.Label(Title, 23, Ui.Text, true));
-        _provider = DashboardWindow.Combo(ProviderCatalog.All.Select(item => item.Name),
+        var body = new StackPanel();
+        var head = Ui.Columns(Ui.Star, GridLength.Auto);
+        var titles = new StackPanel();
+        titles.Children.Add(Ui.Label(account is null ? "添加服务" : "编辑连接", 18, Ui.Text, true));
+        var subtitle = Ui.Label(account is null ? "在服务连接页内直接填写，无需打开新窗口。" : "保存后立即更新额度读取设置。", 11, Ui.Muted);
+        subtitle.Margin = new Thickness(0, 2, 0, 0);
+        titles.Children.Add(subtitle);
+        head.Children.Add(titles);
+        var close = GlyphButton("\uE711", "关闭编辑", () => _cancelled());
+        Ui.Add(head, close, 1);
+        body.Children.Add(head);
+
+        _provider = Form.Combo(ProviderCatalog.All.Select(item => item.Name),
             Math.Max(0, Array.FindIndex(ProviderCatalog.All, item => item.Key == (account?.Provider ?? "go"))));
         _provider.IsEnabled = account is null;
-        Field(body, "服务商", _provider);
         _name = new TextBox { Text = account?.Alias ?? "", MaxLength = 64 };
-        Field(body, "账户别名（可选）", _name);
+        var identity = Ui.Columns(Ui.Star, Ui.Star);
+        var providerField = new StackPanel();
+        Form.Field(providerField, "服务商", _provider);
+        identity.Children.Add(providerField);
+        var nameField = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+        Form.Field(nameField, "账户别名（可选）", _name);
+        Ui.Add(identity, nameField, 1);
+        body.Children.Add(identity);
+
         var upstream = account?.Upstream;
-        _mode = DashboardWindow.Combo(["本地来源", "上游接口"], upstream is not null && UpstreamQuotaSource.Supports(Provider.Key) ? 1 : 0);
-        Field(body, "额度来源", _mode);
+        _mode = Form.Combo(["本地来源", "上游接口"],
+            upstream is not null && UpstreamQuotaSource.Supports(Provider.Key) ? 1 : 0);
+        Form.Field(body, "额度来源", _mode);
 
         _local = new StackPanel();
         body.Children.Add(_local);
@@ -66,48 +87,84 @@ internal sealed class ConnectionWindow : Window
 
         _online = new StackPanel();
         body.Children.Add(_online);
-        _region = DashboardWindow.Combo(["中国站", "国际站"], upstream?.International == true ? 1 : 0);
-        _regionRow = Field(_online, "MiniMax 站点", _region);
+        _region = Form.Combo(["中国站", "国际站"], upstream?.International == true ? 1 : 0);
+        _regionRow = Form.Field(_online, "MiniMax 站点", _region);
         _url = new TextBox { Text = upstream?.Url ?? "", MaxLength = 2048 };
-        _urlRow = Field(_online, "HTTPS 额度接口地址", _url);
+        _urlRow = Form.Field(_online, "HTTPS 额度接口地址", _url);
         _key = new PasswordBox { Password = upstream?.ApiKey ?? "", MaxLength = 8192 };
-        _keyRow = Field(_online, "额度查询 API Key", _key);
+        _keyRow = Form.Field(_online, "额度查询 API Key", _key);
         _codexPath = new TextBox { Text = upstream?.CodexPath ?? "" };
         _codexRow = PathField(_online, "Codex CLI 路径（可选）", _codexPath, codex: true);
         _target = Ui.Wrapped("", 11);
         _target.Margin = new Thickness(0, 8, 0, 6);
         _online.Children.Add(_target);
-        _schedule = DashboardWindow.Check("允许定时查询此上游", upstream?.Scheduled == true);
+        _schedule = Form.Check("允许定时查询此上游", upstream?.Scheduled == true);
         _online.Children.Add(_schedule);
-        _interval = new TextBox { Text = (upstream?.IntervalMinutes ?? UpstreamConnection.DefaultIntervalMinutes).ToString(CultureInfo.InvariantCulture), MaxLength = 4 };
-        Field(_online, "上游查询间隔（分钟）", _interval);
+        _interval = new TextBox
+        {
+            Text = (upstream?.IntervalMinutes ?? UpstreamConnection.DefaultIntervalMinutes).ToString(CultureInfo.InvariantCulture),
+            MaxLength = 4
+        };
+        Form.Field(_online, "上游查询间隔（分钟）", _interval);
 
         _mapping = new StackPanel();
         body.Children.Add(_mapping);
-        _fields = new TextBox { Text = account?.Fields ?? "", AcceptsReturn = true, Height = 62, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        Field(_mapping, "字段映射（可选）", _fields);
+        _fields = new TextBox
+        {
+            Text = account?.Fields ?? "", AcceptsReturn = true, Height = 62,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        Form.Field(_mapping, "字段映射（可选）", _fields);
         _mapping.Children.Add(Ui.Wrapped("标准 windows 数组可留空。每行可写 标签 | $.used | $.reset | remaining。", 11));
-        _enabled = DashboardWindow.Check("启用此服务", account?.Enabled ?? true);
-        _pinned = DashboardWindow.Check("在任务栏常驻显示", account?.Pinned ?? true);
-        body.Children.Add(_enabled);
-        body.Children.Add(_pinned);
-        var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+
+        var flags = new WrapPanel();
+        _enabled = Form.Check("启用此服务", account?.Enabled ?? true);
+        _pinned = Form.Check("在任务栏常驻显示", account?.Pinned ?? true);
+        _pinned.Margin = new Thickness(18, 6, 0, 6);
+        flags.Children.Add(_enabled);
+        flags.Children.Add(_pinned);
+        body.Children.Add(flags);
+
+        _removeConfirm = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
+        _removeConfirm.Children.Add(Ui.Label("移除后需要重新添加。", 12, Ui.Warm));
+        var confirm = Ui.Button("确认移除", Remove);
+        confirm.Margin = new Thickness(10, 0, 6, 0);
+        _removeConfirm.Children.Add(confirm);
+        var dismiss = Ui.Button("取消", () => _removeConfirm.Visibility = Visibility.Collapsed, "Plain");
+        _removeConfirm.Children.Add(dismiss);
+        body.Children.Add(_removeConfirm);
+
+        var actions = Ui.Columns(Ui.Star, GridLength.Auto);
+        var left = new StackPanel { Orientation = Orientation.Horizontal };
         _test = Ui.Button("测试读取", () => _ = TestAsync());
-        actions.Children.Add(_test);
-        var save = Ui.Button("保存连接", Save, "Primary");
-        save.Margin = new Thickness(8, 0, 8, 0);
-        actions.Children.Add(save);
-        if (account is not null) actions.Children.Add(Ui.Button("移除此服务", Remove, "Plain"));
+        left.Children.Add(_test);
+        if (account is not null)
+        {
+            var remove = Ui.Button("移除", () => _removeConfirm.Visibility = Visibility.Visible, "Plain");
+            remove.Margin = new Thickness(8, 0, 0, 0);
+            remove.Foreground = Ui.Danger;
+            left.Children.Add(remove);
+        }
+        actions.Children.Add(left);
+        var right = new StackPanel { Orientation = Orientation.Horizontal };
+        var cancel = Ui.Button("取消", () => _cancelled(), "Plain");
+        cancel.Margin = new Thickness(0, 0, 8, 0);
+        right.Children.Add(cancel);
+        right.Children.Add(Ui.Button("保存连接", Save, "Primary"));
+        Ui.Add(actions, right, 1);
+        actions.Margin = new Thickness(0, 14, 0, 0);
         body.Children.Add(actions);
+
         _status = Ui.Wrapped("", 12);
         _status.Margin = new Thickness(0, 10, 0, 0);
         body.Children.Add(_status);
-        _provider.SelectionChanged += (_, _) =>
-        {
-            _key.Clear();
-            _schedule.IsChecked = false;
-            Describe();
-        };
+
+        var card = Ui.Card(body, 18);
+        card.Margin = new Thickness(0, 0, 0, 10);
+        card.BorderBrush = Ui.Color("#54685A");
+        Root = card;
+
+        _provider.SelectionChanged += (_, _) => { _key.Clear(); _schedule.IsChecked = false; Describe(); };
         _mode.SelectionChanged += (_, _) => Describe();
         _region.SelectionChanged += (_, _) => Describe();
         _url.TextChanged += (_, _) => Describe();
@@ -116,8 +173,25 @@ internal sealed class ConnectionWindow : Window
         Describe();
     }
 
+    public FrameworkElement Root { get; }
+
     private ProviderDefinition Provider => ProviderCatalog.All[Math.Max(0, _provider.SelectedIndex)];
     private bool Online => _mode.SelectedIndex == 1;
+
+    public void FocusField() => Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+    {
+        if (_disposed) return;
+        if (_name.Text.Length == 0) _name.Focus();
+        else _provider.Focus();
+    });
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _close.Cancel();
+        _close.Dispose();
+    }
 
     private void Describe()
     {
@@ -161,12 +235,14 @@ internal sealed class ConnectionWindow : Window
             Filter = codex ? "Codex CLI (codex.exe)|codex.exe" : "JSON (*.json)|*.json",
             Title = L.T(codex ? "选择 Codex CLI" : "选择本地快照"), CheckFileExists = true
         };
-        if (picker.ShowDialog(this) != true) return;
+        var owner = Application.Current.Windows.OfType<DashboardWindow>().FirstOrDefault(window => window.IsVisible);
+        bool? chosen = owner is null ? picker.ShowDialog() : picker.ShowDialog(owner);
+        if (chosen != true) return;
         try { target.Text = Storage.LocalPath(picker.FileName); }
         catch (IOException) { SetNotice("只接受本地磁盘上的文件。", Ui.Warm); }
     }
 
-    private Account Form()
+    private Account BuildAccount()
     {
         string path = _path.Text.Trim().Trim('"');
         if (!Online && path.Length != 0)
@@ -187,8 +263,10 @@ internal sealed class ConnectionWindow : Window
             upstream = new()
             {
                 ApiKey = Provider.Key == "codex" ? "" : _key.Password.Trim(),
-                Url = Provider.Key == "custom" ? _url.Text.Trim() : "", CodexPath = Provider.Key == "codex" ? _codexPath.Text.Trim().Trim('"') : "",
-                International = Provider.Key == "minimax" && _region.SelectedIndex == 1, ScheduleEnabled = scheduleEnabled,
+                Url = Provider.Key == "custom" ? _url.Text.Trim() : "",
+                CodexPath = Provider.Key == "codex" ? _codexPath.Text.Trim().Trim('"') : "",
+                International = Provider.Key == "minimax" && _region.SelectedIndex == 1,
+                ScheduleEnabled = scheduleEnabled,
                 IntervalMinutes = validInterval ? minutes : _original?.Upstream?.IntervalMinutes ?? UpstreamConnection.DefaultIntervalMinutes
             };
         }
@@ -203,23 +281,28 @@ internal sealed class ConnectionWindow : Window
 
     private async Task TestAsync()
     {
+        if (_disposed) return;
         try
         {
             _test.IsEnabled = false;
             SetNotice("正在读取额度…", Ui.Muted);
-            var result = await _app.TestAsync(Form(), _close.Token);
+            var result = await _app.TestAsync(BuildAccount(), _close.Token);
             var first = result.Windows[0];
             SetNotice(L.T($"读到 {result.Windows.Length} 个额度窗口。", $"Read {result.Windows.Length} quota windows.") +
                 $" {L.QuotaLabel(first.Label)} · {first.Value(false)} · {first.ResetTime(DateTimeOffset.UtcNow)}", Ui.Accent);
         }
         catch (OperationCanceledException) { }
         catch (SourceException error) { SetNotice(error.Message, Ui.Warm); }
-        finally { _test.IsEnabled = true; }
+        finally { if (!_disposed) _test.IsEnabled = true; }
     }
 
     private void Save()
     {
-        try { _app.SaveAccount(Form()); Close(); }
+        try
+        {
+            _app.SaveAccount(BuildAccount());
+            _saved();
+        }
         catch (SourceException error) { SetNotice(error.Message, Ui.Warm); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
         { SetNotice("设置保存失败。请将程序放到可写的本地目录。", Ui.Danger); }
@@ -227,18 +310,17 @@ internal sealed class ConnectionWindow : Window
 
     private void Remove()
     {
-        if (_original is null || MessageBox.Show(this,
-            L.T($"移除 {_original.DisplayName} 的连接？", $"Remove the {_original.DisplayName} connection?"), Title,
-            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        try { _app.RemoveAccount(_original); Close(); }
+        if (_original is null) return;
+        try { _app.RemoveAccount(_original); _removed(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
         { SetNotice("设置保存失败。请将程序放到可写的本地目录。", Ui.Danger); }
     }
 
-    private void SetNotice(string text, System.Windows.Media.Brush brush)
+    private void SetNotice(string text, Brush brush)
     {
         _status.Text = L.T(text);
         _status.Foreground = brush;
+        Motion.FadeIn(_status, Motion.Quick);
     }
 
     private StackPanel PathField(Panel parent, string label, TextBox input, bool codex)
@@ -249,18 +331,19 @@ internal sealed class ConnectionWindow : Window
         var choose = Ui.Button("浏览", () => Browse(input, codex));
         choose.Margin = new Thickness(6, 0, 0, 0);
         Ui.Add(row, choose, 1);
-        return Field(parent, label, row);
+        return Form.Field(parent, label, row);
     }
 
-    private static StackPanel Field(Panel parent, string label, FrameworkElement value)
+    private static Button GlyphButton(string glyph, string label, Action action)
     {
-        var caption = Ui.Label(label, 12, Ui.Muted);
-        caption.Margin = new Thickness(0, 11, 0, 4);
-        var group = new StackPanel();
-        group.Children.Add(caption);
-        Ui.Name(value, label);
-        group.Children.Add(value);
-        parent.Children.Add(group);
-        return group;
+        var button = Ui.Button(glyph, action, "Plain");
+        button.FontFamily = new FontFamily("Segoe MDL2 Assets");
+        button.FontSize = 11;
+        button.Width = 32;
+        button.Height = 32;
+        button.Padding = new Thickness(0);
+        button.ToolTip = L.T(label);
+        Ui.Name(button, label);
+        return button;
     }
 }

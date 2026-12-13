@@ -53,6 +53,8 @@ internal sealed class DockController(Action openMenu, Action openOverview, Actio
     private sealed record ProbeRequest(Display Display, MonitorRail Rail);
     private sealed record Drag(string Origin, double OffsetX, double OffsetY, string? Target = null, RingPosition? Position = null);
     private readonly Dictionary<string, MonitorRail> _rails = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _fullscreen = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+    private HashSet<nint> _covered = new();
     private Display[] _displays = [];
     private DateTimeOffset _nextScan = DateTimeOffset.MinValue;
     private Native.WinEventCallback? _focusCallback;
@@ -88,6 +90,24 @@ internal sealed class DockController(Action openMenu, Action openOverview, Actio
         _focusHook = Native.SetWinEventHook(foregroundChanged, foregroundChanged, 0, _focusCallback, 0, 0, 0);
     }
 
+    /// <summary>
+    /// Watches for apps that cover a whole display. Going full screen often keeps the same foreground
+    /// window (a video player, F11 in a browser), so the focus hook alone would miss it and the rail
+    /// would stay on top of the app. The scan is cheap and only triggers a full present on a change.
+    /// </summary>
+    public void WatchFullscreen()
+    {
+        _fullscreen.Tick += (_, _) => PollFullscreen();
+        _fullscreen.Start();
+    }
+
+    private void PollFullscreen()
+    {
+        if (_closed || _drag is not null || _displays.Length == 0) return;
+        if (FullscreenScan.CoveredMonitors(_displays).SetEquals(_covered)) return;
+        QueueUpdate();
+    }
+
     public void Update(Preferences preferences, AccountView[] views, DateTimeOffset now, bool foregroundChanged = false)
     {
         _preferences = preferences;
@@ -95,6 +115,7 @@ internal sealed class DockController(Action openMenu, Action openOverview, Actio
         _activeGroup = RailGroup.Current(views, preferences);
         _now = now;
         _displays = preferences.ShowRail ? Taskbar.ReadDisplays().Where(preferences.ShowsOn).ToArray() : [];
+        _covered = _displays.Where(display => display.Fullscreen).Select(display => display.Monitor).ToHashSet();
         var active = _displays.Select(display => display.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var id in _rails.Keys.Where(id => !active.Contains(id)).ToArray())
         {
@@ -168,7 +189,8 @@ internal sealed class DockController(Action openMenu, Action openOverview, Actio
     {
         rail.Bounds = bounds;
         rail.Window.Present(_activeGroup, _preferences, _now, _light,
-            bounds.Width / display.Scale < RailWindow.PreferredWidth(_preferences) - 1);
+            bounds.Width / display.Scale < RailWindow.PreferredWidth(_preferences) - 1,
+            RailWindow.RingHeight(display, _preferences));
         rail.Window.Place(bounds, display, raise);
     }
 
@@ -287,6 +309,7 @@ internal sealed class DockController(Action openMenu, Action openOverview, Actio
     public void Dispose()
     {
         _closed = true;
+        _fullscreen.Stop();
         if (_focusHook != 0) Native.UnhookWinEvent(_focusHook);
         ResetViews();
     }

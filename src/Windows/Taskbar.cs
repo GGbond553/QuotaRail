@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using Microsoft.Win32;
@@ -18,7 +17,8 @@ internal readonly record struct Pixels(int Left, int Top, int Right, int Bottom)
 internal enum ScreenEdge { Bottom, Top, Left, Right }
 
 internal sealed record Display(string Device, Pixels Bounds, Pixels Work, double Scale, bool Primary,
-    nint Taskbar, Pixels Band, ScreenEdge Edge, bool Fullscreen, bool AutoHide = false, string? MonitorId = null, string? MonitorName = null)
+    nint Taskbar, Pixels Band, ScreenEdge Edge, bool Fullscreen, bool AutoHide = false, string? MonitorId = null,
+    string? MonitorName = null, nint Monitor = 0)
 {
     public string Id => MonitorId ?? Device;
     public string Label => L.T("显示器", "Display") + $" {Device.Split("DISPLAY")[^1]}" + (Primary ? $" · {L.T("主显示器")}" : "");
@@ -35,7 +35,7 @@ internal sealed record TaskbarSpace(Pixels Band, Pixels[] Occupied, int Margin)
     {
         int width = (int)Math.Round(display.Scale * RailWindow.PreferredWidth(preferences));
         int compact = (int)Math.Round(display.Scale * RailWindow.MinimumWidth(preferences));
-        int height = Math.Min(Band.Height - 2, (int)Math.Round(display.Scale * RailWindow.HeightDip));
+        int height = RailWindow.TaskbarHeight(display, preferences);
         return Taskbar.FindSlot(Band, Occupied, width, compact, height, Margin, anchor, held);
     }
 }
@@ -51,12 +51,6 @@ internal static class Taskbar
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
-
-    private static readonly HashSet<string> ShellProcesses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "explorer", "ShellHost", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost",
-        "SearchApp", "TextInputHost", "LockApp"
-    };
 
     public static Display[] ReadDisplays()
     {
@@ -74,10 +68,7 @@ internal static class Taskbar
             }
         }
 
-        var foreground = Native.GetForegroundWindow();
-        var full = ForegroundBounds(foreground);
         var autoHide = primaryBar != 0 && Native.HasAutoHideTaskbar();
-        bool? shellForeground = null;
         var displays = new List<Display>();
         Native.EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
         {
@@ -89,47 +80,16 @@ internal static class Taskbar
             if (dpi == 0 && Native.GetDpiForMonitor(monitor, 0, out dpi, out _) != 0) dpi = 96;
             if (taskbar != 0 && Native.IsWindowVisible(taskbar)) Native.GetWindowRect(taskbar, out band);
             ScreenEdge edge = GetEdge(info.Bounds, info.WorkArea, band);
-            var bounds = info.Bounds;
-            bool fullscreen = false;
-            if (full is Pixels rect && CoversDisplay(bounds, rect))
-            {
-                shellForeground ??= IsShellForeground(foreground);
-                fullscreen = !shellForeground.Value;
-            }
             var (monitorId, monitorName) = Native.ReadMonitor(info.Device);
-            displays.Add(new(info.Device, bounds, info.WorkArea, Math.Max(1, dpi) / 96d, (info.Flags & 1) != 0,
-                taskbar, band, edge, fullscreen, taskbar != 0 && autoHide, monitorId, monitorName));
+            displays.Add(new(info.Device, info.Bounds, info.WorkArea, Math.Max(1, dpi) / 96d, (info.Flags & 1) != 0,
+                taskbar, band, edge, false, taskbar != 0 && autoHide, monitorId, monitorName, monitor));
             return true;
         }, 0);
-        return [.. displays];
-    }
 
-    private static Pixels? ForegroundBounds(nint foreground)
-    {
-        if (foreground == 0 || Native.IsIconic(foreground)) return null;
-        if (Native.IsZoomed(foreground) && (Native.GetWindowLongPtr(foreground, -16).ToInt64() & 0x00C00000) != 0) return null;
-        if (Native.DwmGetWindowAttribute(foreground, 9, out var frame, Marshal.SizeOf<Pixels>()) == 0 ||
-            Native.GetWindowRect(foreground, out frame)) return frame;
-        return null;
-    }
-
-    internal static bool CoversDisplay(Pixels screen, Pixels frame) =>
-        frame.Left <= screen.Left + 2 && frame.Right >= screen.Right - 2 &&
-        frame.Top <= screen.Top + 2 && frame.Bottom >= screen.Bottom - 2;
-
-    private static bool IsShellForeground(nint foreground)
-    {
-        var className = Native.ClassName(foreground);
-        if (Native.GetWindowThreadProcessId(foreground, out var pid) == 0 || pid == Environment.ProcessId ||
-            className is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or
-                "MultitaskingViewFrame" or "TaskSwitcherWnd") return true;
-        if (className is "CabinetWClass" or "ExploreWClass") return false;
-        try
-        {
-            using var process = Process.GetProcessById((int)pid);
-            return ShellProcesses.Contains(process.ProcessName);
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        // Each display looks after itself: a full-screen game or video on one screen must not hide the
+        // rail on the others, and any other window covering a screen makes that screen's rail step away.
+        var covered = FullscreenScan.CoveredMonitors(displays);
+        return [.. displays.Select(display => covered.Contains(display.Monitor) ? (display with { Fullscreen = true }) : display)];
     }
 
     private static ScreenEdge GetEdge(Pixels bounds, Pixels work, Pixels band)
@@ -344,6 +304,8 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] internal static extern bool ShowWindow(nint window, int command);
     [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(nint window, uint attribute, out Pixels rect, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, uint attribute, out int value, int size);
+    [DllImport("user32.dll")] internal static extern nint GetTopWindow(nint window);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] internal static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetWindowLongPtr(nint window, int index, nint style);
     [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
@@ -359,6 +321,18 @@ internal static class Native
         var buffer = new System.Text.StringBuilder(128);
         return GetClassName(hwnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : "";
     }
+
+    // DWMWA_EXTENDED_FRAME_BOUNDS removes the invisible resize border, so a full-screen window and a
+    // merely maximized one stay distinguishable.
+    internal static Pixels ExtendedFrame(nint window)
+    {
+        if (DwmGetWindowAttribute(window, 9, out Pixels frame, Marshal.SizeOf<Pixels>()) == 0) return frame;
+        return GetWindowRect(window, out frame) ? frame : default;
+    }
+
+    // DWMWA_CLOAKED marks windows of other virtual desktops and suspended UWP apps.
+    internal static bool IsCloaked(nint window) =>
+        DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
 
     internal static bool HasAutoHideTaskbar()
     {

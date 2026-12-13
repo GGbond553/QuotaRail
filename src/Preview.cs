@@ -117,6 +117,45 @@ internal static class Preview
             var hidden = primary with { AutoHide = true, Work = primary.Bounds, Band = new(0, 1598, 2560, 1650) };
             var revealed = hidden with { Band = primary.Band };
             Check(!hidden.TaskbarVisible && revealed.TaskbarVisible, "Auto-hidden rails return only with the actual taskbar");
+            var screens = new Dictionary<nint, Pixels> { [(nint)1] = primary.Bounds, [(nint)2] = secondary.Bounds };
+            ScreenWindow Scene(nint monitor, Pixels frame, long style = 0x80000000, long exStyle = 0, bool maximized = false,
+                bool cloaked = false, bool own = false, string className = "Chrome_WidgetWin_1", string process = "chrome") =>
+                new(monitor, frame, style, exStyle, true, false, maximized, cloaked, own, className, process);
+            Check(FullscreenScan.Decide([Scene(2, secondary.Bounds)], screens).SetEquals([2]) &&
+                FullscreenScan.Decide([Scene(1, primary.Bounds with { Bottom = primary.Work.Bottom })], screens) is { Count: 0 },
+                "A borderless full-screen window covers its display, while a window that leaves the taskbar visible does not");
+            Check(FullscreenScan.Decide([Scene(2, secondary.Bounds), Scene(1, new(10, 10, 400, 300))], screens).SetEquals([2]),
+                "A full-screen app only affects the display it occupies");
+            Check(FullscreenScan.Decide([Scene(2, secondary.Bounds, exStyle: Native.ExToolWindow), Scene(2, secondary.Bounds)], screens).SetEquals([2]) &&
+                FullscreenScan.Decide([Scene(2, new(-1920, 211, -1400, 700)), Scene(2, secondary.Bounds)], screens) is { Count: 0 },
+                "Tool windows and overlays are ignored, but a normal window in front of a full-screen app keeps the rail visible");
+            Check(FullscreenScan.Decide([Scene(2, secondary.Bounds, style: 0x00C00000, maximized: true)], screens) is { Count: 0 } &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds, cloaked: true)], screens) is { Count: 0 } &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds, own: true)], screens) is { Count: 0 } &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds, own: true)], screens, includeOwnProcess: true).SetEquals([2]),
+                "Maximized, hidden-desktop and QuotaRail's own windows never count as a full-screen app");
+            Check(FullscreenScan.Decide([Scene(2, secondary.Bounds, className: "Shell_TrayWnd")], screens) is { Count: 0 } &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds, process: "StartMenuExperienceHost")], screens) is { Count: 0 } &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds with { Left = secondary.Bounds.Left + 4 })], screens).SetEquals([2]) &&
+                FullscreenScan.Decide([Scene(2, secondary.Bounds with { Left = secondary.Bounds.Left + 80 })], screens) is { Count: 0 },
+                "Shell surfaces are skipped, and only a frame reaching every edge counts as full screen");
+            var ringArt = RingGlyph.ArtBounds(new RingLayout());
+            var ringVisible = RingGlyph.VisibleBounds(new RingLayout());
+            double StrokeGap(RingLayout layout, Display display)
+            {
+                double height = RailWindow.RingHeight(display, new Preferences { Rings = layout });
+                return (display.Band.Height / display.Scale - height * ringVisible.Height / ringArt.Height) / 2;
+            }
+            var ringHeight = RailWindow.RingHeight(primary, new Preferences());
+            var tripleHeight = RailWindow.RingHeight(primary, new Preferences { Rings = new RingLayout().SwitchCount(3) });
+            Check(RailWindow.TaskbarHeight(primary, new Preferences()) == 64 &&
+                RailWindow.TaskbarHeight(primary, new Preferences { WidgetStyle = WidgetStyle.Bars }) == 64 &&
+                Math.Abs(StrokeGap(new RingLayout(), primary) * primary.Scale - 15) <= 0.5 &&
+                Math.Abs(StrokeGap(new RingLayout(), secondary) - 10) <= 0.5 &&
+                Math.Abs(StrokeGap(new RingLayout().SwitchCount(3), primary) * primary.Scale - 10) <= 0.5 &&
+                tripleHeight > ringHeight &&
+                Math.Abs(RailWindow.RingHeight(secondary, new Preferences()) - ringHeight) < 0.01,
+                "A docked ring keeps proportional padding, and three rings grow slightly");
             Check(Taskbar.FindSlot(primary.Band, [new(0, 1528, 1280, 1600)], 222, 165, 65, 12, null, null) is null &&
                 Taskbar.FindSlot(primary.Band, [new(196, 1528, 1280, 1600)], 222, 165, 65, 12, null, null)?.Width == 172,
                 "A narrow left-side gap takes a compact rail, and a full side does not use another part of the screen");
@@ -160,6 +199,16 @@ internal static class Preview
             var shape = ContinuousCorners.Shape(330, 208);
             Check(shape.FillContains(new Point(165, 3)) && !shape.FillContains(new Point(1, 1)) &&
                 shape.FillContains(new Point(15, 14)), "Continuous corners have a broad smooth transition");
+            var sidebar = new DashboardSidebar(_ => { });
+            sidebar.HoverForTest(new Point(120, 23));
+            sidebar.HoverForTest(new Point(120, 67));
+            sidebar.HoverForTest(new Point(120, 111));
+            var hovered = sidebar.HoverState;
+            sidebar.Select(DashboardPage.Display, animate: false);
+            Check(hovered.Index == 2 && Math.Abs(hovered.Top - 90) < 0.1 && Math.Abs(sidebar.SelectionY - 101) < 0.1,
+                "Sidebar hover is one shared layer and the selection light follows the same row grid");
+            sidebar.HoverForTest(new Point(10, 23));
+            Check(sidebar.HoverState.Index == -1, "Sidebar hover clears over the rail and outside the rows");
             L.Apply(UiLanguage.English);
             Check(L.T("保存设置") == "Save settings" && L.T("查询上游") == "Query upstream" && go[0].CompactCountdown(now).Contains('h') &&
                 L.QuotaLabel("模型用量 · 1 周") == "Model usage · 1w", "English uses translated controls, quota labels and countdowns");
@@ -491,6 +540,7 @@ internal static class Preview
             Check(screens.Length > 0, "Found visible Windows taskbars");
             var group = RailGroup.Current(app.Views, app.Preferences);
             foreach (var display in screens) VerifyDisplay(display, group, app.Preferences);
+            VerifyFullscreen(screens[0]);
             File.WriteAllLines(output, results);
             return 0;
         }
@@ -527,7 +577,8 @@ internal static class Preview
             try
             {
                 var foreground = Native.GetForegroundWindow();
-                rail.Present(group, preferences, DateTimeOffset.UtcNow, Taskbar.IsLightTheme(), false);
+                rail.Present(group, preferences, DateTimeOffset.UtcNow, Taskbar.IsLightTheme(), false,
+                    RailWindow.RingHeight(display, preferences));
                 rail.Place(bounds, display, false);
                 DrainLayout();
                 var handle = rail.Handle;
@@ -577,6 +628,37 @@ internal static class Preview
             if (!passed) throw new InvalidOperationException(name);
             results.Add("PASS " + name);
         }
+
+        void VerifyFullscreen(Display display)
+        {
+            // A real window of this process stands in for a game or video player covering the display.
+            // It only looks full screen for one scan, then it is hidden again.
+            var frame = new Window
+            {
+                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+                ShowActivated = false, Background = Brushes.Black, Width = 160, Height = 90
+            };
+            try
+            {
+                frame.Show();
+                var handle = new WindowInteropHelper(frame).Handle;
+                Native.SetWindowLongPtr(handle, -20, (nint)(Native.GetWindowLongPtr(handle, -20).ToInt64() & ~Native.ExToolWindow));
+                Native.PositionOverlay(handle, display.Bounds, raise: true, reveal: true);
+                DrainLayout();
+                if (!Native.GetWindowRect(handle, out var actual) || actual != display.Bounds)
+                {
+                    results.Add("SKIP " + display.Label + " could not host an exact full-screen test window");
+                    return;
+                }
+                Check(FullscreenScan.CoveredMonitors(Taskbar.ReadDisplays(), includeOwnProcess: true).Contains(display.Monitor),
+                    $"{display.Label} recognises an application that covers the whole display");
+                frame.Hide();
+                DrainLayout();
+                Check(!FullscreenScan.CoveredMonitors(Taskbar.ReadDisplays(), includeOwnProcess: true).Contains(display.Monitor),
+                    $"{display.Label} shows the rail again once the covering application closes");
+            }
+            finally { frame.Close(); }
+        }
     }
 
     public static int Render(string directory, UiLanguage language)
@@ -587,6 +669,13 @@ internal static class Preview
             using var app = new AppController(demo: true, language);
             var dashboard = new DashboardWindow(app);
             SaveImage(dashboard.Surface, 940, 752, Path.Combine(directory, "dashboard.png"));
+            dashboard.Navigate(DashboardPage.Connections);
+            SaveImage(dashboard.Surface, 940, 752, Path.Combine(directory, "sources.png"));
+            var sourceEditor = new SourceEditor(app, null, () => { }, () => { }, () => { });
+            var sourceEditorHost = new StackPanel { Margin = new Thickness(18) };
+            sourceEditorHost.Children.Add(sourceEditor.Root);
+            SaveImage(sourceEditorHost, 720, 940, Path.Combine(directory, "source-editor.png"));
+            sourceEditor.Dispose();
             dashboard.Navigate(DashboardPage.Display);
             SaveImage(dashboard.Surface, 940, 700, Path.Combine(directory, "display.png"));
             var now = DateTimeOffset.UtcNow;

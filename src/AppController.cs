@@ -43,6 +43,7 @@ internal sealed class AppController : IDisposable
     {
         _tray = new Tray(this);
         _dock.WatchFocus(() => PresentRail(DateTimeOffset.UtcNow, foregroundChanged: true));
+        _dock.WatchFullscreen();
         if (!background) OpenDashboard();
         Tick();
         _timer.Start();

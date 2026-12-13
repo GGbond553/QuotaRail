@@ -67,7 +67,7 @@ internal sealed class RingEditor : StackPanel
         preview.Children.Add(_caption);
         columns.Children.Add(preview);
         var controls = new StackPanel();
-        _period = DashboardWindow.Combo(["自动", "5 小时", "周额度", "月额度"], 0);
+        _period = Form.Combo(["自动", "5 小时", "周额度", "月额度"], 0);
         controls.Children.Add(Field("所选圆环", _layer));
         controls.Children.Add(Field("绑定周期", _period));
         controls.Children.Add(Track("横向", _x, _xValue));

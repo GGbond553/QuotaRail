@@ -91,5 +91,6 @@ internal sealed class UpdateView : StackPanel
     {
         _status.Text = english is null ? L.T(text) : L.T(text, english);
         _status.Foreground = warning ? Ui.Warm : Ui.Muted;
+        Motion.FadeIn(_status, Motion.Quick);
     }
 }
